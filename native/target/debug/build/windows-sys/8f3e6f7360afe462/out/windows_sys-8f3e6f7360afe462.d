@@ -1,0 +1,10 @@
+E:\[antigravity]\minecraft\rustrepo\TickRust\native\target\debug\build\windows-sys/8f3e6f7360afe462\out\windows_sys-8f3e6f7360afe462.d: E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\lib.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\Win32\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\Win32\Globalization\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\core\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\core\literals.rs
+
+E:\[antigravity]\minecraft\rustrepo\TickRust\native\target\debug\build\windows-sys/8f3e6f7360afe462\out\libwindows_sys-8f3e6f7360afe462.rmeta: E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\lib.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\Win32\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\Win32\Globalization\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\core\mod.rs E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\core\literals.rs
+
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\lib.rs:
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\mod.rs:
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\Win32\mod.rs:
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\Windows\Win32\Globalization\mod.rs:
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\core\mod.rs:
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-sys-0.45.0\src\core\literals.rs:

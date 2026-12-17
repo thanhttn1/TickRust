@@ -1,0 +1,29 @@
+[package]
+name = "tickrust_native"
+version = "1.0.0"
+edition = "2021"
+description = "Hybrid Rust native TPS optimization kernels for TickRust (NeoForge 1.21.1)"
+
+[lib]
+name = "tickrust_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+rayon = "1.10"
+rustc-hash = "2.1"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "kernels_bench"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# req for catch_unwind across JNI
+panic = "unwind"
+strip = false

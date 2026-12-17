@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="me.thanhtnt2.tickrust.sandbox.Tier23CompatParityTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-17T19:47:23.492Z" hostname="DESKTOP-HR0UAJU" time="0.002">
+  <properties/>
+  <testcase name="mekanismHeatNetworkRustMatchesJavaAndConservesEnergy()" classname="me.thanhtnt2.tickrust.sandbox.Tier23CompatParityTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

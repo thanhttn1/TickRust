@@ -1,0 +1,5 @@
+E:\[antigravity]\minecraft\rustrepo\TickRust\native\target\debug\build\serde_json/239e5e05c7915109\out\build_script_build.d: E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde_json-1.0.157\build.rs
+
+E:\[antigravity]\minecraft\rustrepo\TickRust\native\target\debug\build\serde_json/239e5e05c7915109\out\build_script_build.exe: E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde_json-1.0.157\build.rs
+
+E:\Rust\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde_json-1.0.157\build.rs:

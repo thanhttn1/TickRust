@@ -1,0 +1,66 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+logoFile="assets/${mod_id}/icon.png"
+authors="thanhtnt2"
+description='''
+TickRust is a hybrid Java 21 + Rust TPS/MSPT optimization mod for NeoForge 1.21.1.
+Accelerates core server bottlenecks and heavy industrial, nuclear, physics, and mob mods via zero-copy DirectByteBuffer Rust kernels and surgical idle-tick eliminators, while staying 100% compatible with ForgeRust, ModernFix, FerriteCore, Sodium, Jasione, Lithium, and ServerCore.
+'''
+
+[[mixins]]
+config="${mod_id}.mixins.json"
+
+[[dependencies.${mod_id}]]
+    modId="neoforge"
+    type="required"
+    versionRange="${neo_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="minecraft"
+    type="required"
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="yet_another_config_lib_v3"
+    type="optional"
+    versionRange="[3.6,)"
+    ordering="AFTER"
+    side="CLIENT"
+
+[[dependencies.${mod_id}]]
+    modId="forgerust"
+    type="optional"
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="golemcore"
+    type="optional"
+    versionRange="[1.0.8,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="hbm"
+    type="optional"
+    versionRange="[1.0.8,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="ntmspace"
+    type="optional"
+    versionRange="[1.0.5,)"
+    ordering="AFTER"
+    side="BOTH"

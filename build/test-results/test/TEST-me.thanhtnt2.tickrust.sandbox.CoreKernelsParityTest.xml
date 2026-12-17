@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-17T19:46:41.859Z" hostname="DESKTOP-HR0UAJU" time="0.107">
+  <properties/>
+  <testcase name="explosionDdaMatchesJavaBitForBit()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.038"/>
+  <testcase name="trackerDiffMatchesJavaBitForBit()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.007"/>
+  <testcase name="spatialPushMatchesJavaReferenceExactly()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.015"/>
+  <testcase name="potentialSimdAndTelemetryWorkAndCleanUp()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.008"/>
+  <testcase name="astarFindsValidRouteAndMatchesGoalAcrossSeeds()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.034"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

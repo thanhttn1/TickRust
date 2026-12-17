@@ -1,0 +1,236 @@
+import java.security.MessageDigest
+
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.149'
+    id 'idea'
+}
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+version = mod_version
+group = mod_group_id
+
+sourceSets.main.resources {
+    srcDir('src/generated/resources')
+    exclude("**/*.bbmodel")
+    exclude(".cache/**")
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.isxander.dev/releases' }
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
+    runs {
+        client {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        gameTestServer {
+            type = "gameTestServer"
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+configurations {
+    runtimeClasspath.extendsFrom localRuntime
+}
+
+def optionalCompatJars = [
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/yet_another_config_lib_v3-3.8.2+1.21.1-neoforge.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/golemcore-neoforge-1.0.8-1.21.1.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/hbm-neoforge-1.0.8-1.21.1.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/ntmspace-neoforge-1.0.5-1.21.1.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/NuclearRadiation-1.21.1-1.0.26.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/ForgeEndertech-1.21.1-12.1.6.1-NeoForge-build.1501.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/AdPother-1.21.1-9.1.18.0-NeoForge-build.1517.jar',
+        'D:/Sklauncher/instances/create-only/mods/smog-0.5.0+mc1.21.1.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/spore_1.21.1_2.2.0j_neo.jar',
+        'D:/Sklauncher/instances/create-only/mods/flowing_fluids-2.0.3-1.21-neoforge.jar',
+        'D:/Sklauncher/instances/create-only/mods/create-1.21.1-6.0.10.jar',
+        'D:/Sklauncher/instances/create-only/mods/sable-neoforge-1.21.1-2.0.6.jar',
+        'D:/Sklauncher/instances/create-only/mods/pipesnphysics-3.3.0.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/born_in_chaos_[Neoforge]_1.21.1_1.7.6.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/burnt_basic-1.10.5.4-neoforge-1.21.1.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/GlitchCore-neoforge-1.21.1-2.1.0.2.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/SereneSeasons-neoforge-1.21.1-10.1.0.3.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/neo21.1_regrowth_CC-21.34.7.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/adorablehamsterpets-3.7.0-1.21.1+neoforge.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/Mekanism-1.21.1-10.7.19.85.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/MekanismGenerators-1.21.1-10.7.19.85.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/mekanismdieselgenerators-1.5.0.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/Modern-Industrialization-2.5.14.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/adastra-1.21.1-1.16.26-neoforge.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/coroutil-neoforge-1.21.0-1.3.9.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/zombieawareness-neoforge-1.21.0-1.13.2.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/BioForge 2.2 1.21.1 NeoForge.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/villagerguardgunners-1.21.1-neoforge-1.13-neoforge.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/mcjtylib-1.21-9.0.23.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/rftoolsbase-1.21-6.0.14.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/xnet-1.21-7.0.10.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/ZeroCore2-1.21.1-2.4.21.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/nuclearcraftneohaul-1.21.1-0.10.10.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/mowziesmobs-1.21.1-1.8.2.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/divinerpg-1.10.10.jar',
+        'D:/Sklauncher/instances/create-only/mods/ragdoll_reactions-1.21.1-0.7.0.jar',
+        'D:/Sklauncher/instances/create-only/mods/Rats Reborn-1.21.1-9.0.0.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/sophisticatedcore-1.21.1-1.5.49.2524.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/sophisticatedstorage-1.21.1-1.6.28.2278.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/improvedmobs-1.21.1-1.16.1-neoforge.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/BrandonsCore-1.21.1-3.2.1.309.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/Draconic-Evolution-1.21.1-3.1.4.633.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/appliedenergistics2-19.2.20.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/refinedstorage-neoforge-2.0.9.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/modular_machinery_reborn-1.21.1-3.0.27.jar',
+        'D:/Sklauncher/instances/industrialization-hard-part-3/mods/Multiblocked2-1.21-1.21.1-21.1.3-all.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/geckolib-neoforge-1.21.1-4.9.6.jar'
+]
+
+dependencies {
+    def yaclFound = false
+    optionalCompatJars.each { path ->
+        def jarFile = file(path)
+        if (jarFile.exists()) {
+            compileOnly files(jarFile)
+            if (path.contains('yet_another_config_lib_v3')) {
+                yaclFound = true
+            }
+        }
+    }
+    if (!yaclFound) {
+        compileOnly 'dev.isxander:yet-another-config-lib:3.8.2+1.21.1-neoforge'
+    }
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def osArch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+def nativePlatformDir = osName.contains('win')
+        ? 'windows-x64'
+        : (osName.contains('mac')
+            ? (osArch.contains('aarch64') || osArch.contains('arm64') ? 'macos-aarch64' : 'macos-x64')
+            : (osArch.contains('aarch64') || osArch.contains('arm64') ? 'linux-aarch64' : 'linux-x64'))
+def nativeFileName = osName.contains('win')
+        ? 'tickrust_native.dll'
+        : (osName.contains('mac') ? 'libtickrust_native.dylib' : 'libtickrust_native.so')
+
+def buildRustNative = tasks.register('buildRustNative', Exec) {
+    group = 'build'
+    description = 'Builds the Rust cdylib (tickrust_native) in release mode and stages it into resources.'
+    workingDir = file('native')
+    commandLine = ['cargo', 'build', '--release']
+
+    inputs.file('native/Cargo.toml')
+    inputs.dir('native/src')
+    outputs.file("src/main/resources/natives/${nativePlatformDir}/${nativeFileName}")
+    outputs.file("src/main/resources/natives/${nativePlatformDir}/tickrust_native.meta")
+
+    doLast {
+        def builtFile = file("native/target/release/${nativeFileName}")
+        if (!builtFile.exists()) {
+            throw new GradleException("Expected compiled Rust library at ${builtFile}")
+        }
+        def destDir = file("src/main/resources/natives/${nativePlatformDir}")
+        destDir.mkdirs()
+        def destFile = new File(destDir, nativeFileName)
+        destFile.bytes = builtFile.bytes
+
+        def digest = MessageDigest.getInstance('SHA-256')
+        def hashHex = digest.digest(destFile.bytes).collect { String.format('%02x', it) }.join()
+        def metaFile = new File(destDir, 'tickrust_native.meta')
+        metaFile.text = "version=${project.mod_version}\nfilename=${nativeFileName}\nsha256=${hashHex}\n"
+    }
+}
+
+def generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    def replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/main/templates'
+    into 'build/generated/sources/modMetadata'
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+tasks.named('processResources').configure {
+    dependsOn buildRustNative
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xmaxerrs', '10000', '-XDshould-stop.ifError=FLOW']
+}
+
+sourceSets.test {
+    compileClasspath += sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.runtimeClasspath
+}
+
+tasks.named('test', Test).configure {
+    dependsOn buildRustNative
+    useJUnitPlatform()
+    systemProperty 'tickrust.native.dir', file("src/main/resources/natives/${nativePlatformDir}").absolutePath
+    systemProperty 'tickrust.classes.dir', sourceSets.main.output.classesDirs.asPath
+    systemProperty 'tickrust.resources.dir', file('src/main/resources').absolutePath
+    maxHeapSize = '1536m'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        showStandardStreams = true
+    }
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}

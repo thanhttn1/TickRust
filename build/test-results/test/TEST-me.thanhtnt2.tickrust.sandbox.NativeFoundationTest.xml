@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-17T19:47:23.370Z" hostname="DESKTOP-HR0UAJU" time="0.071">
+  <properties/>
+  <testcase name="panicFirewallPreventsJvmCrash()" classname="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" time="0.032"/>
+  <testcase name="yaclRouterSafeWithoutModList()" classname="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" time="0.024"/>
+  <testcase name="directBufferPoolGuaranteesLittleEndianAndCap()" classname="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" time="0.001"/>
+  <testcase name="twoLayerTrueDisableFiresCallbacksAndPersistsStartupToml(Path)" classname="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" time="0.01"/>
+  <testcase name="abiVersionAndSmokeAddWork()" classname="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" time="0.001"/>
+  <testcase name="arenaLifecycleZeroLeaksAndDoubleFreeSafe()" classname="me.thanhtnt2.tickrust.sandbox.NativeFoundationTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

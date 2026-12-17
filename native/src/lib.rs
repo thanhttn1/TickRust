@@ -1,0 +1,968 @@
+pub mod arena;
+pub mod compat;
+pub mod core;
+pub mod ffi;
+pub mod pool;
+
+use crate::ffi::{
+    direct_buffer_read, direct_buffer_write, ffi_guard, ABI_VERSION, ERR_INVALID_ARGUMENT,
+    ERR_INVALID_HANDLE, ERR_PANIC_CAUGHT,
+};
+use jni::objects::{JByteBuffer, JClass};
+use jni::sys::{jdouble, jint, jlong};
+use jni::JNIEnv;
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeAbiVersion(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || ABI_VERSION)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCpuFeatures(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, ffi::detect_cpu_features)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeConfigurePool(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    requested_threads: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        let req = requested_threads.max(0) as usize;
+        pool::configure_worker_threads(req) as jint
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeActiveHandles(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || arena::active_handle_count() as jint)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeEstimatedOffheapBytes(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    ffi_guard(ERR_PANIC_CAUGHT as jlong, || {
+        arena::estimated_offheap_bytes() as jlong
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativePanicCount(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    ffi_guard(ERR_PANIC_CAUGHT as jlong, || ffi::panic_count() as jlong)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeShutdownAll(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        let freed = arena::shutdown_all();
+        pool::shutdown_pool();
+        freed as jint
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeSelfTestAdd(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    a: jint,
+    b: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || a.wrapping_add(b))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeSelfTestPanicFirewall(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        panic!("tickrust synthetic JNI panic firewall verification");
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeArenaCreateDummy(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    bytes: jint,
+) -> jlong {
+    ffi_guard(0, || {
+        let sz = bytes.clamp(0, 1024 * 1024) as usize;
+        let payload = vec![0u8; sz];
+        arena::insert(payload, sz) as jlong
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeArenaFree(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if arena::remove(handle as u64) {
+            0
+        } else {
+            ERR_INVALID_HANDLE
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreSolveAStar(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::astar::solve_astar(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreEntitySpatialPush(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    entity_count: jint,
+    input_buf: JByteBuffer<'_>,
+    output_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if entity_count < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let n = entity_count as usize;
+        let Some(in_bytes) = n.checked_mul(core::spatial::ENTITY_RECORD_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let Some(out_bytes) = n.checked_mul(core::spatial::PUSH_RESULT_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, in_bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, out_bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::spatial::solve_entity_push_batch(n, inp, out) {
+            Ok(solved) => solved,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreTrackerDiff(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    entity_count: jint,
+    player_count: jint,
+    entity_buf: JByteBuffer<'_>,
+    player_buf: JByteBuffer<'_>,
+    bitset_buf: JByteBuffer<'_>,
+    out_deltas_buf: JByteBuffer<'_>,
+    out_deltas_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if entity_count < 0 || player_count < 0 || out_deltas_bytes < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let ec = entity_count as usize;
+        let pc = player_count as usize;
+        let Some(eb) = ec.checked_mul(24) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let Some(pb) = pc.checked_mul(24) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let Some(bits) = ec.checked_mul(pc).map(|t| t.div_ceil(8)) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let e_slice = match unsafe { direct_buffer_read(&env, &entity_buf, eb) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let p_slice = match unsafe { direct_buffer_read(&env, &player_buf, pb) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let bit_slice = match unsafe { direct_buffer_write(&env, &bitset_buf, bits) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out_slice = match unsafe {
+            direct_buffer_write(&env, &out_deltas_buf, out_deltas_bytes as usize)
+        } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::tracker::diff_tracker_visibility(ec, pc, e_slice, p_slice, bit_slice, out_slice)
+        {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreExplosionDda(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::explosion::march_explosion_rays(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCorePotentialEval(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    charge_count: jint,
+    qx: jdouble,
+    qy: jdouble,
+    qz: jdouble,
+    query_charge: jdouble,
+    charges_buf: JByteBuffer<'_>,
+) -> jdouble {
+    ffi_guard(f64::NAN, || {
+        if charge_count < 0 {
+            return f64::NAN;
+        }
+        let cc = charge_count as usize;
+        let Some(bytes) = cc.checked_mul(32) else {
+            return f64::NAN;
+        };
+        let slice = match unsafe { direct_buffer_read(&env, &charges_buf, bytes) } {
+            Ok(s) => s,
+            Err(_) => return f64::NAN,
+        };
+        core::potential::eval_potential_energy(cc, qx, qy, qz, query_charge, slice)
+            .unwrap_or(f64::NAN)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeTelemetryCreate(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    ffi_guard(0, || core::telemetry::create_store() as jlong)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeTelemetryRecord(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    samples_buf: JByteBuffer<'_>,
+    sample_count: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 || sample_count < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let sc = sample_count as usize;
+        let Some(bytes) = sc.checked_mul(16) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let slice = match unsafe { direct_buffer_read(&env, &samples_buf, bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::telemetry::record_samples(handle as u64, slice, sc) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeTelemetryExportTop(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    max_k: jint,
+    out_buf: JByteBuffer<'_>,
+    out_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 || max_k <= 0 || out_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let slice = match unsafe { direct_buffer_write(&env, &out_buf, out_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::telemetry::export_top(handle as u64, max_k as usize, slice) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadCreateWorld(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    ffi_guard(0, || compat::hbm_rad::create_world() as jlong)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadLoadChunk(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    cz: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.load_chunk(cx, cz);
+            0
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadUnloadChunk(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    cz: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.unload_chunk(cx, cz);
+            0
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadGet(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    bx: jint,
+    by: jint,
+    bz: jint,
+) -> jdouble {
+    ffi_guard(0.0, || {
+        if handle <= 0 {
+            return 0.0;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| w.get_rad(bx, by, bz)).unwrap_or(0.0)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadSet(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    bx: jint,
+    by: jint,
+    bz: jint,
+    value: jdouble,
+    max_rad: jdouble,
+    epsilon: jdouble,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.set_rad(bx, by, bz, value, max_rad, epsilon);
+            0
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadIncrement(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    bx: jint,
+    by: jint,
+    bz: jint,
+    delta: jdouble,
+    cap: jdouble,
+    max_rad: jdouble,
+    epsilon: jdouble,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.increment_rad(bx, by, bz, delta, cap, max_rad, epsilon);
+            0
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadDecrement(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    bx: jint,
+    by: jint,
+    bz: jint,
+    delta: jdouble,
+    max_rad: jdouble,
+    epsilon: jdouble,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.decrement_rad(bx, by, bz, delta, max_rad, epsilon);
+            0
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadRebuildSection(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    sy: jint,
+    cz: jint,
+    wall_bitset_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        let slice = match unsafe { direct_buffer_read(&env, &wall_bitset_buf, 512) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_rad::with_world(handle as u64, |w| w.rebuild_section(cx, sy, cz, slice)) {
+            Ok(Ok(())) => 0,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadStepTick(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    retention_dt: jdouble,
+    diffusion_dt: jdouble,
+    epsilon: jdouble,
+    max_rad: jdouble,
+    min_sy: jint,
+    max_sy: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.step_tick(retention_dt, diffusion_dt, epsilon, max_rad, min_sy, max_sy) as jint
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadClear(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::hbm_rad::with_world(handle as u64, |w| {
+            w.clear();
+            0
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadExportChunkMaxima(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    out_buf: JByteBuffer<'_>,
+    out_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 || out_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let slice = match unsafe { direct_buffer_write(&env, &out_buf, out_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_rad::with_world(handle as u64, |w| w.export_chunk_maxima(slice)) {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRadExportActiveSections(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    out_buf: JByteBuffer<'_>,
+    out_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 || out_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let slice = match unsafe { direct_buffer_write(&env, &out_buf, out_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_rad::with_world(handle as u64, |w| w.export_active_sections(slice)) {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmNukeMk5March(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_nuke::march_mk5_rays(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmVntMarch(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_nuke::march_vnt_rays(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmWeightedShareU128(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    amount: jlong,
+    share: jlong,
+    total: jlong,
+    cap: jlong,
+) -> jlong {
+    ffi_guard(0, || compat::hbm_net::weighted_share_u128(amount, share, total, cap))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmSolveDebitBatch(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    count: jint,
+    total_to_distribute: jlong,
+    total_weight: jlong,
+    start_cursor: jint,
+    shares_buf: JByteBuffer<'_>,
+    out_debits_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if count < 0 || start_cursor < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let c = count as usize;
+        let Some(ib) = c.checked_mul(16) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let Some(ob) = c.checked_mul(8) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let inp = match unsafe { direct_buffer_read(&env, &shares_buf, ib) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_debits_buf, ob) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_net::solve_debit_batch(
+            c,
+            total_to_distribute,
+            total_weight,
+            start_cursor as usize,
+            inp,
+            out,
+        ) {
+            Ok(cur) => cur,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeHbmRbmkHeat2D(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::hbm_rbmk::solve_rbmk_heat_2d(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFloodFill3D(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::floodfill3d::run_floodfill_3d(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatPipesGaussianSolve(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    n: jint,
+    a_buf: JByteBuffer<'_>,
+    b_buf: JByteBuffer<'_>,
+    out_x_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if n <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let nu = n as usize;
+        let Some(ab) = nu.checked_mul(nu).and_then(|v| v.checked_mul(8)) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let Some(bb) = nu.checked_mul(8) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let a_slice = match unsafe { direct_buffer_read(&env, &a_buf, ab) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let b_slice = match unsafe { direct_buffer_read(&env, &b_buf, bb) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let x_slice = match unsafe { direct_buffer_write(&env, &out_x_buf, bb) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::pipes_solver::solve_dense_gaussian(nu, a_slice, b_slice, x_slice) {
+            Ok(k) => k,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatPipesSparseCg(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    out_x_buf: JByteBuffer<'_>,
+    out_x_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || out_x_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_x_buf, out_x_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::pipes_solver::solve_sparse_cg(inp, out) {
+            Ok(iters) => iters,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatNrBatchDda(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::nr_dda::batch_shielding_dda(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatSmogStep2D(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::smog_stencil::step_smog_2d(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatSweptAabbVoxels(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    box_count: jint,
+    entity_buf: JByteBuffer<'_>,
+    boxes_buf: JByteBuffer<'_>,
+    out_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if box_count < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let bc = box_count as usize;
+        let Some(bb) = bc.checked_mul(48) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let e_slice = match unsafe { direct_buffer_read(&env, &entity_buf, 72) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let b_slice = match unsafe { direct_buffer_read(&env, &boxes_buf, bb) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let o_slice = match unsafe { direct_buffer_write(&env, &out_buf, 24) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::obb_voxel::solve_swept_aabb_voxels(bc, e_slice, b_slice, o_slice) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatMekHeatStep(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input_buf: JByteBuffer<'_>,
+    input_bytes: jint,
+    output_buf: JByteBuffer<'_>,
+    output_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if input_bytes <= 0 || output_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &input_buf, input_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &output_buf, output_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::mek_heat::solve_mek_heat_network(inp, out) {
+            Ok(active) => active,
+            Err(e) => e,
+        }
+    })
+}
