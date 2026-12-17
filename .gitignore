@@ -1,0 +1,48 @@
+# Gradle & Java
+.gradle/
+build/
+out/
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.war
+*.ear
+hs_err_pid*.log
+replay_pid*.log
+
+# Minecraft / NeoForge runs
+run/
+run-*/
+logs/
+crash-reports/
+src/generated/resources/.cache/
+*.sparkprofile
+
+# Rust / Cargo & staged native binaries
+native/target/
+src/main/resources/natives/
+**/*.rs.bk
+*.pdb
+*.dll
+*.so
+*.dylib
+
+# IDEs & editors
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+eclipse/
+*.swp
+*~
+
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
