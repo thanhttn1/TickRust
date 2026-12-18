@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-17T19:46:41.030Z" hostname="DESKTOP-HR0UAJU" time="0.821">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-18T01:00:40.961Z" hostname="DESKTOP-HR0UAJU" time="0.211">
   <properties/>
-  <testcase name="trueDisableProofAll39ModulesAndNativeFallback(Path)" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.294"/>
-  <testcase name="idleWorldZeroCostProfile()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.324"/>
-  <testcase name="megabaseExtremeStressProfileAndMemoryCap()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.191"/>
-  <testcase name="pathologicalEdgeCasesNeverCrashJvm()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.011"/>
+  <testcase name="trueDisableProofAll39ModulesAndNativeFallback(Path)" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.06"/>
+  <testcase name="idleWorldZeroCostProfile()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.085"/>
+  <testcase name="megabaseExtremeStressProfileAndMemoryCap()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.059"/>
+  <testcase name="pathologicalEdgeCasesNeverCrashJvm()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.004"/>
   <system-out><![CDATA[WARN StatusConsoleListener Advanced terminal features are not available in this environment
-[02:46:41] [Test worker/INFO] [TickRust/Native/]: [TickRust] Native Rust engine ACTIVE (platform=windows-x64, abi=1, cpuMask=0x7, burstThreads=1).
-[TickRust Sandbox] Idle World Profile (128 rad chunks x50t + 500 FNV hashes + 256 ambient heat): 320.66 ms
-[TickRust Megabase Stress] Total=183.35ms | HBM Rad(256c x20t)=87.81ms | MK5(50k rays)=69.64ms | RBMK(15x15 x100t)=3.81ms | Flood3D(10.6k vox)=9.57ms | Pipes128+Smog256=11.25ms | Core(500e)=1.27ms
+[08:00:40] [Test worker/INFO] [TickRust/Native/]: [TickRust] Native Rust engine ACTIVE (platform=windows-x64, abi=1, cpuMask=0x7, burstThreads=1).
+[TickRust Sandbox] Idle World Profile (128 rad chunks x50t + 500 FNV hashes + 256 ambient heat): 79.74 ms
+[TickRust Megabase Stress] Total=54.75ms | HBM Rad(256c x20t)=25.37ms | MK5(50k rays)=9.88ms | RBMK(15x15 x100t)=4.23ms | Flood3D(10.6k vox)=7.09ms | Pipes128+Smog256=7.26ms | Core(500e)=0.92ms
 ]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

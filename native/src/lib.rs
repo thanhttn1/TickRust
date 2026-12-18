@@ -966,3 +966,256 @@ pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_na
         }
     })
 }
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFCreateWorld(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    ffi_guard(0, || compat::flowing_fluids::create_world() as jlong)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFBeginTick(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    tick_epoch: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::flowing_fluids::with_world(handle as u64, |w| w.begin_tick(tick_epoch as u32))
+            .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFUploadSection(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    sy: jint,
+    cz: jint,
+    fluid_id: jint,
+    tick_epoch: jint,
+    voxels_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if !(0..=65_535).contains(&fluid_id) {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let slice = match unsafe { direct_buffer_read(&env, &voxels_buf, 4096) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::flowing_fluids::with_world(handle as u64, |w| {
+            w.upload_section(cx, sy, cz, fluid_id as u16, tick_epoch as u32, slice)
+        }) {
+            Ok(Ok(rc)) => rc,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFPatchVoxel(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    bx: jint,
+    by: jint,
+    bz: jint,
+    fluid_id: jint,
+    encoded_voxel: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if !(0..=65_535).contains(&fluid_id) {
+            return ERR_INVALID_ARGUMENT;
+        }
+        compat::flowing_fluids::with_world(handle as u64, |w| {
+            w.patch_voxel(bx, by, bz, fluid_id as u16, (encoded_voxel & 0xFF) as u8)
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFEvictSection(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    sy: jint,
+    cz: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        compat::flowing_fluids::with_world(handle as u64, |w| w.evict_section(cx, sy, cz))
+            .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFSolveSlope(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    ox: jint,
+    oy: jint,
+    oz: jint,
+    fluid_id: jint,
+    my_amount: jint,
+    max_dist: jint,
+    must_find_drop: jint,
+    perm_index: jint,
+    out_meta16: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if !(0..=65_535).contains(&fluid_id) {
+            return compat::flowing_fluids::STATUS_FALLBACK_JAVA;
+        }
+        // Map buffer error away from -1 (which means "no slope direction")
+        let meta = match unsafe { direct_buffer_write(&env, &out_meta16, 16) } {
+            Ok(s) => s,
+            Err(_) => return compat::flowing_fluids::STATUS_FALLBACK_JAVA,
+        };
+        compat::flowing_fluids::with_world(handle as u64, |w| {
+            w.solve_slope(
+                ox,
+                oy,
+                oz,
+                fluid_id as u16,
+                my_amount,
+                max_dist,
+                must_find_drop != 0,
+                perm_index,
+                meta,
+            )
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFSolveConnectedPlace(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    ox: jint,
+    oy: jint,
+    oz: jint,
+    fluid_id: jint,
+    amount_to_place: jint,
+    max_depth: jint,
+    flags: jint,
+    rng_seed: jlong,
+    out_buf: JByteBuffer<'_>,
+    out_capacity: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if !(0..=65_535).contains(&fluid_id) || out_capacity < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let cap_recs = out_capacity as usize;
+        let Some(buf_bytes) = cap_recs.checked_mul(16).map(|b| b.max(16)) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_buf, buf_bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        compat::flowing_fluids::with_world(handle as u64, |w| {
+            w.solve_connected_place(
+                ox,
+                oy,
+                oz,
+                fluid_id as u16,
+                amount_to_place,
+                max_depth,
+                flags,
+                rng_seed as u64,
+                out,
+                cap_recs,
+            )
+        })
+        .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatPipesSolveNetwork(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    in_buf: JByteBuffer<'_>,
+    in_bytes: jint,
+    out_buf: JByteBuffer<'_>,
+    out_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if in_bytes <= 0 || out_bytes < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &in_buf, in_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_buf, out_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::pipes_solver::solve_network(inp, out) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatCreateCollideMany(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    in_buf: JByteBuffer<'_>,
+    in_bytes: jint,
+    out_buf: JByteBuffer<'_>,
+    out_bytes: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if in_bytes <= 0 || out_bytes <= 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        let inp = match unsafe { direct_buffer_read(&env, &in_buf, in_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_buf, out_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::obb_voxel::create_collide_many(inp, out) {
+            Ok(hit) => hit,
+            Err(e) => e,
+        }
+    })
+}

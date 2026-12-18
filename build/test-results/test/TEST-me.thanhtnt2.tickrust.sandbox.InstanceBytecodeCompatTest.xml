@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-17T19:46:42.057Z" hostname="DESKTOP-HR0UAJU" time="41.31">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-18T01:00:41.522Z" hostname="DESKTOP-HR0UAJU" time="1.743">
   <properties/>
-  <testcase name="jasione110BytecodeSafetyAuditAllCompiledClasses()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.336"/>
-  <testcase name="everyMixinTargetClassMethodAndShadowFieldVerifiedAgainstRealJars()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="38.935"/>
-  <testcase name="apiBoundaryAndYaclClientIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.014"/>
+  <testcase name="jasione110BytecodeSafetyAuditAllCompiledClasses()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.111"/>
+  <testcase name="everyMixinTargetClassMethodAndShadowFieldVerifiedAgainstRealJars()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.906"/>
+  <testcase name="apiBoundaryAndYaclClientIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.007"/>
   <testcase name="mixinsJsonAndPluginRulesStay1To1AndAllClassesExist()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.003"/>
-  <testcase name="mixinPackageStrictIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.068"/>
-  <testcase name="optimizationModEcosystemCoexistenceAuditAcrossAll3Instances()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="1.948"/>
-  <system-out><![CDATA[[TickRust Jasione 1.1.0 Audit] Scanned 108 compiled classes: 0 violations.
-[TickRust 3-Instance ASM Audit] Checked 52 mixins across 852 JARs (3 instances + NeoForge): 72 @Injects, 49 @Shadows, 1 @At(INVOKE) verified, 0 failures.
-[TickRust Bytecode Audit] Verified 1-to-1 sync for 52 mixins.
-[TickRust Mixin Isolation Audit] Scanned 52 classes in me.thanhtnt2.tickrust.mixin.*: 0 violations.
-[TickRust Ecosystem Audit] Scanned 32 optimization/compat JARs across 3 instances: 87 safe @Inject-only shared vanilla targets, 4 disjoint-method compat shares, 0 exclusive method collisions.
+  <testcase name="mixinPackageStrictIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.028"/>
+  <testcase name="optimizationModEcosystemCoexistenceAuditAcrossAll3Instances()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.683"/>
+  <system-out><![CDATA[[TickRust Jasione 1.1.0 Audit] Scanned 136 compiled classes: 0 violations.
+[TickRust 3-Instance ASM Audit] Checked 67 mixins across 847 JARs (3 instances + NeoForge): 104 @Injects, 67 @Shadows, 1 @At(INVOKE) verified, 0 failures.
+[TickRust Bytecode Audit] Verified 1-to-1 sync for 67 mixins.
+[TickRust Mixin Isolation Audit] Scanned 67 classes in me.thanhtnt2.tickrust.mixin.*: 0 violations.
+[TickRust Ecosystem Audit] Scanned 31 optimization/compat JARs across 3 instances: 123 safe @Inject-only shared vanilla targets, 4 disjoint-method compat shares, 0 exclusive method collisions.
 ]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

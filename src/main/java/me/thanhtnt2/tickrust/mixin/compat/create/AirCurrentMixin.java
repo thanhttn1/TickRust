@@ -22,6 +22,9 @@ public abstract class AirCurrentMixin {
     public IAirCurrentSource source;
 
     @Shadow
+    public float maxDistance;
+
+    @Shadow
     protected List<Entity> caughtEntities;
 
     @Inject(method = "tickAffectedEntities(Lnet/minecraft/world/level/Level;)V", at = @At("HEAD"), cancellable = true)
@@ -34,6 +37,19 @@ public abstract class AirCurrentMixin {
             return;
         }
         if (this.source != null && this.source.getSpeed() == 0.0f) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "findEntities()V", at = @At("HEAD"), cancellable = true)
+    private void tickrust$skipIdleFindEntities(CallbackInfo ci) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+            return;
+        }
+        if (this.maxDistance <= 0.0f || this.source == null || this.source.getSpeed() == 0.0f) {
+            if (this.caughtEntities != null) {
+                this.caughtEntities.clear();
+            }
             ci.cancel();
         }
     }

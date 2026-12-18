@@ -58,7 +58,7 @@ public final class NativeBridgeLoader {
 
             String resBase = "/natives/" + platform + "/";
             Properties meta = loadMeta(resBase + "tickrust_native.meta");
-            String version = meta.getProperty("version", "1.0.0");
+            String version = meta.getProperty("version", "1.0.1");
             String expectedSha = meta.getProperty("sha256", "");
             String filename = meta.getProperty("filename", libFileName);
 

@@ -1,4 +1,5 @@
 pub mod floodfill3d;
+pub mod flowing_fluids;
 pub mod hbm_net;
 pub mod hbm_nuke;
 pub mod hbm_rad;

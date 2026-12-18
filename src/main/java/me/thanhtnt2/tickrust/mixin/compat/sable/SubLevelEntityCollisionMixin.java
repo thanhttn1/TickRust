@@ -2,6 +2,7 @@ package me.thanhtnt2.tickrust.mixin.compat.sable;
 
 import dev.ryanhcode.sable.api.math.LevelReusedVectors;
 import dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision;
+import me.thanhtnt2.tickrust.compat.sable.SableIdleCaches;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.world.entity.Entity;
@@ -28,7 +29,11 @@ public abstract class SubLevelEntityCollisionMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE) || entity == null) {
             return;
         }
-        if (entity.isSpectator() || entity.noPhysics || entity.isRemoved()) {
+        if (entity.isSpectator()
+                || entity.noPhysics
+                || entity.isRemoved()
+                || SableIdleCaches.hasNoSubLevelsAndNotTracking(entity)) {
+            // fresh CollisionInfo required: Sable EntityMixin mutates returned instance fields
             SubLevelEntityCollision.CollisionInfo info = new SubLevelEntityCollision.CollisionInfo();
             info.motion = motion;
             cir.setReturnValue(info);

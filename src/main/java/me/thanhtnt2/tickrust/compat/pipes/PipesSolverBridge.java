@@ -1,13 +1,110 @@
 package me.thanhtnt2.tickrust.compat.pipes;
 
+import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import me.thanhtnt2.tickrust.nativebridge.DirectBufferPool;
 import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
 import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
 
 import java.nio.ByteBuffer;
+import java.nio.DoubleBuffer;
+import java.util.List;
 
 public final class PipesSolverBridge {
+    private static final int MAX_RUST_NODES = 16_384;
+    private static final int MAX_RUST_BRANCHES = 65_536;
+
     private PipesSolverBridge() {
+    }
+
+    public static NetworkSolver.Result trySolveNetworkRust(
+            List<NetworkSolver.NodeSpec> nodes,
+            List<NetworkSolver.BranchSpec> branches,
+            double dt,
+            double gravity
+    ) {
+        if (!NativeBridgeLoader.isNativeActive() || nodes == null || branches == null) {
+            return null;
+        }
+        int n = nodes.size();
+        int m = branches.size();
+        if ((n < 4 && m < 4) || n <= 0 || n > MAX_RUST_NODES || m > MAX_RUST_BRANCHES) {
+            return null;
+        }
+        int inBytes = 24 + n * 40 + m * 64;
+        int outBytes = n * 20 + m * 11;
+        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(inBytes);
+             DirectBufferPool.Lease outL = DirectBufferPool.acquire(outBytes)) {
+            ByteBuffer in = inL.buffer();
+            ByteBuffer out = outL.buffer();
+            in.putInt(0, n);
+            in.putInt(4, m);
+            in.putDouble(8, dt);
+            in.putDouble(16, gravity);
+
+            int off = 24;
+            for (int i = 0; i < n; i++) {
+                NetworkSolver.NodeSpec node = nodes.get(i);
+                if (node == null) {
+                    return null;
+                }
+                in.putDouble(off, node.capacitance());
+                in.putDouble(off + 8, node.head());
+                in.putDouble(off + 16, node.floor());
+                in.putDouble(off + 24, node.ceiling());
+                in.putDouble(off + 32, node.reachHead());
+                off += 40;
+            }
+            for (int j = 0; j < m; j++) {
+                NetworkSolver.BranchSpec br = branches.get(j);
+                if (br == null) {
+                    return null;
+                }
+                in.putInt(off, br.a());
+                in.putInt(off + 4, br.b());
+                in.putInt(off + 8, br.allowedSign());
+                in.putInt(off + 12, br.crestWet() ? 1 : 0);
+                in.putDouble(off + 16, br.conductance());
+                in.putDouble(off + 24, br.emf());
+                in.putDouble(off + 32, br.crestHeight());
+                in.putDouble(off + 40, br.crestFloor());
+                in.putDouble(off + 48, br.crestPos());
+                in.putDouble(off + 56, br.primeAllowance());
+                off += 64;
+            }
+
+            int solved = TickRustNative.nativeCompatPipesSolveNetwork(in, inBytes, out, outBytes);
+            if (solved != n) {
+                return null;
+            }
+
+            double[] heads = new double[n];
+            double[] flows = new double[m];
+            double[] netInflow = new double[n];
+            out.position(0);
+            DoubleBuffer odb = out.asDoubleBuffer();
+            odb.get(heads);
+            odb.get(flows);
+            odb.get(netInflow);
+            out.position(0);
+
+            int satOff = (n + m + n) * 8;
+            int[] saturation = new int[n];
+            for (int i = 0; i < n; i++) {
+                saturation[i] = out.getInt(satOff + i * 4);
+            }
+            int activeOff = satOff + n * 4;
+            int crestOff = activeOff + m;
+            int backflowOff = crestOff + m;
+            boolean[] active = new boolean[m];
+            boolean[] crestBlocked = new boolean[m];
+            boolean[] backflowBlocked = new boolean[m];
+            for (int j = 0; j < m; j++) {
+                active[j] = out.get(activeOff + j) != 0;
+                crestBlocked[j] = out.get(crestOff + j) != 0;
+                backflowBlocked[j] = out.get(backflowOff + j) != 0;
+            }
+            return new NetworkSolver.Result(heads, flows, netInflow, active, crestBlocked, backflowBlocked, saturation);
+        }
     }
 
     public static double[] trySolveGaussianRust(double[][] a, double[] b) {
@@ -114,8 +211,8 @@ public final class PipesSolverBridge {
                     pivot = r;
                 }
             }
-            if (maxAbs < 1e-14) {
-                return null;
+            if (maxAbs < 1e-12) {
+                continue;
             }
             if (pivot != col) {
                 double[] tmp = a[col];
@@ -140,6 +237,10 @@ public final class PipesSolverBridge {
         }
         double[] x = new double[n];
         for (int i = n - 1; i >= 0; i--) {
+            if (Math.abs(a[i][i]) < 1e-12) {
+                x[i] = 0.0;
+                continue;
+            }
             double s = b[i];
             for (int k = i + 1; k < n; k++) {
                 s -= a[i][k] * x[k];

@@ -5,7 +5,6 @@ import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,20 +18,11 @@ public abstract class SereneSeasonsMeltMixin {
             at = @At("HEAD"),
             cancellable = true
     )
-    private static void tickrust$skipSnowlessChunkMelt(ChunkMap chunkMap, LevelChunk chunk, float meltChance, CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SERENE_SEASONS) || chunk == null) {
+    private static void tickrust$fastMeltInChunk(ChunkMap chunkMap, LevelChunk chunk, float meltChance, CallbackInfo ci) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SERENE_SEASONS)) {
             return;
         }
-        LevelChunkSection[] sections = chunk.getSections();
-        boolean hasMeltable = false;
-        for (int i = 0; i < sections.length; i++) {
-            LevelChunkSection sec = sections[i];
-            if (sec != null && !sec.hasOnlyAir() && sec.maybeHas(MobCompatCaches.SNOW_OR_ICE)) {
-                hasMeltable = true;
-                break;
-            }
-        }
-        if (!hasMeltable) {
+        if (MobCompatCaches.tryFastMeltInChunk(chunk, meltChance)) {
             ci.cancel();
         }
     }

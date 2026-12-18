@@ -1,7 +1,11 @@
 package me.thanhtnt2.tickrust;
 
 import me.thanhtnt2.tickrust.command.TickRustCommand;
+import me.thanhtnt2.tickrust.compat.create.CreateOxidizedCache;
+import me.thanhtnt2.tickrust.compat.flowingfluids.FFFluidCaches;
+import me.thanhtnt2.tickrust.compat.flowingfluids.FFRustWorldBridge;
 import me.thanhtnt2.tickrust.compat.hbm.HbmCompatBootstrap;
+import me.thanhtnt2.tickrust.compat.sable.SableIdleCaches;
 import me.thanhtnt2.tickrust.config.TickRustCommonConfig;
 import me.thanhtnt2.tickrust.core.CoreBlockEntityClusterEngine;
 import me.thanhtnt2.tickrust.core.CoreEntitySpatialEngine;
@@ -17,6 +21,8 @@ import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
@@ -39,6 +45,8 @@ public final class TickRust {
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(this::onLevelPreTick);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(this::onChunkUnload);
+        NeoForge.EVENT_BUS.addListener(this::onTagsUpdated);
         NeoForge.EVENT_BUS.addListener(this::onServerStopping);
         LOGGER.info("[TickRust] Initialized (nativeStatus={}).", NativeBridgeLoader.status());
     }
@@ -46,6 +54,7 @@ public final class TickRust {
     private void onLevelPreTick(LevelTickEvent.Pre event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             CoreEntitySpatialEngine.onLevelPreTick(serverLevel);
+            FFRustWorldBridge.onLevelPreTick(serverLevel);
         }
     }
 
@@ -53,7 +62,18 @@ public final class TickRust {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             CoreEntitySpatialEngine.onLevelUnload(serverLevel);
             CoreSymmetricLosCache.onLevelUnload(serverLevel);
+            FFRustWorldBridge.onLevelUnload(serverLevel);
         }
+    }
+
+    private void onChunkUnload(ChunkEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel) {
+            FFRustWorldBridge.onChunkUnload(serverLevel, event.getChunk().getPos());
+        }
+    }
+
+    private void onTagsUpdated(TagsUpdatedEvent event) {
+        FFFluidCaches.invalidateTagCaches();
     }
 
     private void onCommonSetup(FMLCommonSetupEvent event) {
@@ -80,6 +100,10 @@ public final class TickRust {
         CoreEntitySpatialEngine.clearAll();
         CoreSymmetricLosCache.clearAll();
         CoreBlockEntityClusterEngine.shutdownTelemetry();
+        FFRustWorldBridge.clearAll();
+        FFFluidCaches.clearAll();
+        SableIdleCaches.clearAll();
+        CreateOxidizedCache.clearAll();
         HbmCompatBootstrap.onServerStopping();
         int freed = TickRustNative.shutdownAllSafe();
         if (freed > 0) {

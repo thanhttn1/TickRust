@@ -85,12 +85,42 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
                 "dev.eecler.smog.Simulation", "smog", null, null);
         registerCompat("compat.flowingfluids.FFFluidUtilsMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
                 "traben.flowing_fluids.FFFluidUtils", "flowing_fluids", null, null);
+        registerCompat("compat.flowingfluids.FFConfigMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+                "traben.flowing_fluids.config.FFConfig", "flowing_fluids", null, null);
+        registerCompat("compat.flowingfluids.FFWaterloggingMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+                "traben.flowing_fluids.FFWaterlogging", "flowing_fluids", null, null);
+        registerCompat("compat.flowingfluids.WaterFluidBeforeDestroyMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+                null, "flowing_fluids", null, null);
+        registerCompat("compat.flowingfluids.FlowingFluidTickFastPathMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+                null, "flowing_fluids", null, null);
+        registerCompat("compat.flowingfluids.FFLevelChunkSyncMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+                null, "flowing_fluids", null, null);
+        registerCompat("compat.flowingfluids.CreateFluidContactMixin", TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+                "com.adonis.fluid.handler.FluidContactEffectHandler", "fluid", null, null);
         registerCompat("compat.create.AirCurrentMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
                 "com.simibubi.create.content.kinetics.fan.AirCurrent", "create", null, null);
         registerCompat("compat.create.ChuteBlockEntityMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
                 "com.simibubi.create.content.logistics.chute.ChuteBlockEntity", "create", null, null);
+        registerCompat("compat.create.ContinuousObbColliderMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "com.simibubi.create.foundation.collision.ContinuousOBBCollider", "create", null, null);
+        registerCompat("compat.create.OxidationPropertiesMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.mrmulle.createoxidized.OxidationProperties", "createoxidized", null, null);
         registerCompat("compat.sable.SubLevelEntityCollisionMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
                 "dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision", "sable", null, null);
+        registerCompat("compat.sable.SubLevelPhysicsSystemMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem", "sable", null, null);
+        registerCompat("compat.sable.SubLevelInclusiveLevelEntityGetterMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.ryanhcode.sable.util.SubLevelInclusiveLevelEntityGetter", "sable", null, null);
+        registerCompat("compat.sable.ActiveSableCompanionMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.ryanhcode.sable.ActiveSableCompanion", "sable", null, null);
+        registerCompat("compat.sable.RapierPhysicsPipelineMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline", "sable", null, null);
+        registerCompat("compat.sable.RapierBoxHandleMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.ryanhcode.sable.physics.impl.rapier.box.RapierBoxHandle", "sable", null, null);
+        registerCompat("compat.sable.RapierRopeHandleMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.ryanhcode.sable.physics.impl.rapier.rope.RapierRopeHandle", "sable", null, null);
+        registerCompat("compat.sable.MobRagdollSourceRecoveryMixin", TickRustModuleId.COMPAT_CREATE_AND_SABLE,
+                "dev.leo.sableplayerragdoll.mob.MobRagdollSourceRecovery", "sable_player_ragdoll", null, null);
 
         registerCompat("compat.mobs.BornInChaosAnimationMixin", TickRustModuleId.COMPAT_BORN_IN_CHAOS,
                 "net.mcreator.borninchaosv.init.EntityAnimationFactory", "born_in_chaos_v1", null, null);

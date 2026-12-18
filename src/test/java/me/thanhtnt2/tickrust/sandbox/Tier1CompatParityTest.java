@@ -84,7 +84,11 @@ final class Tier1CompatParityTest {
         }
 
         double[][] singular = new double[4][4];
-        assertNull(PipesSolverBridge.trySolveGaussianRust(singular, new double[]{1, 2, 3, 4}));
+        double[] singularSol = PipesSolverBridge.trySolveGaussianRust(singular, new double[]{1, 2, 3, 4});
+        assertNotNull(singularSol);
+        assertArrayEquals(new double[]{0.0, 0.0, 0.0, 0.0}, singularSol, 1e-12);
+        double[] singularJava = PipesSolverBridge.solveGaussianJava(singular, new double[]{1, 2, 3, 4});
+        assertArrayEquals(singularJava, singularSol, 1e-12);
     }
 
     @Test

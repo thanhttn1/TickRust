@@ -13,6 +13,8 @@ public final class TickRustNative {
     public static final int ERR_OUTPUT_CAPACITY = -4;
     public static final int ERR_PANIC_CAUGHT = -5;
     public static final int ERR_CONVERGENCE_OR_SOLVER = -6;
+    public static final int STATUS_FALLBACK_JAVA = -10;
+    public static final int STATUS_NEED_SECTION = -11;
 
     private TickRustNative() {
     }
@@ -109,6 +111,24 @@ public final class TickRustNative {
     public static native int nativeCompatPipesGaussianSolve(int n, ByteBuffer aBuf, ByteBuffer bBuf, ByteBuffer outXBuf);
 
     public static native int nativeCompatPipesSparseCg(ByteBuffer inputBuf, int inputBytes, ByteBuffer outXBuf, int outXBytes);
+
+    public static native int nativeCompatPipesSolveNetwork(ByteBuffer inBuf, int inBytes, ByteBuffer outBuf, int outBytes);
+
+    public static native int nativeCompatCreateCollideMany(ByteBuffer inBuf, int inBytes, ByteBuffer outBuf, int outBytes);
+
+    public static native long nativeCompatFFCreateWorld();
+
+    public static native int nativeCompatFFBeginTick(long handle, int tickEpoch);
+
+    public static native int nativeCompatFFUploadSection(long handle, int cx, int sy, int cz, int fluidId, int tickEpoch, ByteBuffer voxels4096);
+
+    public static native int nativeCompatFFPatchVoxel(long handle, int bx, int by, int bz, int fluidId, int encodedVoxel);
+
+    public static native int nativeCompatFFEvictSection(long handle, int cx, int sy, int cz);
+
+    public static native int nativeCompatFFSolveSlope(long handle, int ox, int oy, int oz, int fluidId, int myAmount, int maxDist, int mustFindDrop, int permIndex, ByteBuffer outMeta16);
+
+    public static native int nativeCompatFFSolveConnectedPlace(long handle, int ox, int oy, int oz, int fluidId, int amountToPlace, int maxDepth, int flags, long rngSeed, ByteBuffer outBuf, int outCapacity);
 
     public static native int nativeCompatNrBatchDda(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
 
