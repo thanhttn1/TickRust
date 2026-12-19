@@ -51,7 +51,7 @@ public abstract class SubLevelPhysicsSystemMixin {
             BlockState newState,
             CallbackInfo ci
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE)) {
             return;
         }
         int action = SableIdleCaches.classifyBlockChange(

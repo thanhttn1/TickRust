@@ -14,6 +14,7 @@ public final class TickRustStartupConfig {
     private static volatile TickRustStartupConfig INSTANCE;
 
     private volatile boolean masterEnabled = true;
+    private volatile TickRustLogLevel logLevel = TickRustLogLevel.NORMAL;
     private final EnumMap<TickRustModuleId, Boolean> moduleMixins = new EnumMap<>(TickRustModuleId.class);
     private final Path configPath;
 
@@ -69,6 +70,22 @@ public final class TickRustStartupConfig {
         this.masterEnabled = enabled;
     }
 
+    public TickRustLogLevel getLogLevel() {
+        return logLevel;
+    }
+
+    public void setLogLevel(TickRustLogLevel level) {
+        this.logLevel = level == null ? TickRustLogLevel.NORMAL : level;
+    }
+
+    public boolean isLogDebug() {
+        return logLevel.ordinal() >= 1;
+    }
+
+    public boolean isLogVerbose() {
+        return logLevel.ordinal() >= 2;
+    }
+
     public boolean isModuleMixinEnabled(TickRustModuleId id) {
         if (!masterEnabled) {
             return false;
@@ -96,6 +113,8 @@ public final class TickRustStartupConfig {
         try {
             List<String> lines = Files.readAllLines(configPath, StandardCharsets.UTF_8);
             boolean missingKeys = false;
+            boolean hasLogLevel = false;
+            boolean legacyDebug = false;
             int foundModules = 0;
             for (String raw : lines) {
                 String line = stripComment(raw).trim();
@@ -107,9 +126,19 @@ public final class TickRustStartupConfig {
                     continue;
                 }
                 String k = line.substring(0, eq).trim();
-                String v = line.substring(eq + 1).trim();
+                String v = stripQuotes(line.substring(eq + 1).trim());
                 if ("master_enabled".equals(k)) {
                     masterEnabled = Boolean.parseBoolean(v);
+                } else if ("log_level".equals(k)) {
+                    logLevel = TickRustLogLevel.parseOrDefault(v, TickRustLogLevel.NORMAL);
+                    hasLogLevel = true;
+                } else if ("debug_logging".equals(k)) {
+                    legacyDebug = Boolean.parseBoolean(v);
+                } else if ("compat_create_and_sable".equals(k)) {
+                    boolean legacyVal = Boolean.parseBoolean(v);
+                    moduleMixins.put(TickRustModuleId.COMPAT_CREATE, legacyVal);
+                    moduleMixins.put(TickRustModuleId.COMPAT_SABLE, legacyVal);
+                    missingKeys = true;
                 } else {
                     TickRustModuleId id = TickRustModuleId.byKey(k);
                     if (id != null) {
@@ -118,7 +147,11 @@ public final class TickRustStartupConfig {
                     }
                 }
             }
-            if (foundModules < TickRustModuleId.ALL.length) {
+            if (!hasLogLevel && legacyDebug) {
+                logLevel = TickRustLogLevel.DEBUG;
+                missingKeys = true;
+            }
+            if (!hasLogLevel || foundModules < TickRustModuleId.ALL.length) {
                 missingKeys = true;
             }
             if (missingKeys) {
@@ -139,7 +172,8 @@ public final class TickRustStartupConfig {
         sb.append("# Disabling a module here guarantees ZERO Mixin bytecode injection after restart.\n");
         sb.append("# Live runtime toggles are in config/tickrust-common.toml (and YACL GUI).\n\n");
         sb.append("[general]\n");
-        sb.append("master_enabled = ").append(masterEnabled).append("\n\n");
+        sb.append("master_enabled = ").append(masterEnabled).append("\n");
+        sb.append("log_level = \"").append(logLevel.name()).append("\"\n\n");
 
         String[] categories = new String[]{"core", "hbm", "ntmspace", "industrial", "mobs"};
         for (String cat : categories) {
@@ -169,5 +203,12 @@ public final class TickRustStartupConfig {
     private static String stripComment(String line) {
         int hash = line.indexOf('#');
         return hash >= 0 ? line.substring(0, hash) : line;
+    }
+
+    private static String stripQuotes(String value) {
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            return value.substring(1, value.length() - 1);
+        }
+        return value;
     }
 }

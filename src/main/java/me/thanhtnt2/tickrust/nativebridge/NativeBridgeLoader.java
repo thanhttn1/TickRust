@@ -2,6 +2,7 @@ package me.thanhtnt2.tickrust.nativebridge;
 
 import me.thanhtnt2.tickrust.api.NativeStatus;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
+import me.thanhtnt2.tickrust.config.TickRustStartupConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,13 +53,16 @@ public final class NativeBridgeLoader {
             if (overrideDir != null && !overrideDir.isBlank()) {
                 Path candidate = Path.of(overrideDir).resolve(libFileName);
                 if (Files.isRegularFile(candidate)) {
+                    if (isDebugLog()) {
+                        LOGGER.info("[TickRust] Loading native library from override path: {}", candidate);
+                    }
                     return loadAndVerify(candidate.toAbsolutePath().normalize());
                 }
             }
 
             String resBase = "/natives/" + platform + "/";
             Properties meta = loadMeta(resBase + "tickrust_native.meta");
-            String version = meta.getProperty("version", "1.0.1");
+            String version = meta.getProperty("version", "2.0.0");
             String expectedSha = meta.getProperty("sha256", "");
             String filename = meta.getProperty("filename", libFileName);
 
@@ -93,6 +97,11 @@ public final class NativeBridgeLoader {
                     Files.copy(staging, target, StandardCopyOption.REPLACE_EXISTING);
                     Files.deleteIfExists(staging);
                 }
+                if (isDebugLog()) {
+                    LOGGER.info("[TickRust] Extracted native binary {} (sha256={}) to {}", filename, actualSha.substring(0, 16), target);
+                }
+            } else if (isVerboseLog()) {
+                LOGGER.info("[TickRust] Reusing cached native binary {} at {}", filename, target);
             }
             return loadAndVerify(target.toAbsolutePath().normalize());
         } catch (Throwable t) {
@@ -117,9 +126,23 @@ public final class NativeBridgeLoader {
         int effThreads = TickRustNative.nativeConfigurePool(RuntimeFlags.getRustWorkerThreads());
         status = NativeStatus.ACTIVE;
         failureReason = "";
-        LOGGER.info("[TickRust] Native Rust engine ACTIVE (platform={}, abi={}, cpuMask=0x{}, burstThreads={}).",
-                platform, abiVersion, Integer.toHexString(cpuFeatures), effThreads);
+        if (isDebugLog()) {
+            LOGGER.info("[TickRust] Native Rust engine ACTIVE (platform={}, abi={}, cpuMask=0x{}, burstThreads={}, path={}).",
+                    platform, abiVersion, Integer.toHexString(cpuFeatures), effThreads, canonicalLibPath);
+        }
         return status;
+    }
+
+    private static boolean isDebugLog() {
+        return RuntimeFlags.isLogDebug() || TickRustStartupConfig.get().isLogDebug();
+    }
+
+    private static boolean isVerboseLog() {
+        return RuntimeFlags.isLogVerbose() || TickRustStartupConfig.get().isLogVerbose();
+    }
+
+    public static boolean isLibraryLoaded() {
+        return status == NativeStatus.ACTIVE;
     }
 
     public static boolean isNativeActive() {

@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class OxidationPropertiesMixin {
     @Inject(method = "hasProperties(Lnet/minecraft/world/level/block/state/BlockState;)Z", at = @At("HEAD"), cancellable = true)
     private static void tickrust$cachedHasProperties(BlockState state, CallbackInfoReturnable<Boolean> cir) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE)) {
             return;
         }
         Boolean cached = CreateOxidizedCache.tryHasProperties(state);

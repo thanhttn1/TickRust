@@ -1,12 +1,12 @@
 package me.thanhtnt2.tickrust.compat.flowingfluids;
 
 import it.unimi.dsi.fastutil.Pair;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
-import me.thanhtnt2.tickrust.api.NativeStatus;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
-import me.thanhtnt2.tickrust.nativebridge.DirectBufferPool;
+import me.thanhtnt2.tickrust.core.CoreVoxelGridBridge;
 import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
+import me.thanhtnt2.tickrust.nativebridge.PinnedDirectBuffer;
 import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -14,16 +14,15 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelAccessor;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.level.material.FluidState;
 import traben.flowing_fluids.FFFluidUtils;
 
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
@@ -41,11 +40,19 @@ public final class FFRustWorldBridge {
     public static final int VOXEL_FOREIGN_FLUID = 0x80 | 9;
 
     private static final int MAX_SECTIONS_PER_WORLD = 2048;
+    private static final int MAX_DIRTY_PATCHES = 256;
     private static final int MAX_SLOPE_UPLOADS = 8;
     private static final int MAX_PLACE_UPLOADS = 12;
+    private static final long OVERFLOW_FLUID_BIT = 1L << 63;
 
+    private static final boolean FLUIDLOGGED_LOADED = TickRustModuleId.isModLoadedSafe("fluidlogged");
     private static final byte[] ALL_AIR_SECTION = new byte[4096];
     private static final Map<ServerLevel, WorldSlot> WORLDS = new WeakHashMap<>();
+
+    private static final WeakReference<ServerLevel> EMPTY_LEVEL_REF = new WeakReference<>(null);
+    private static WeakReference<ServerLevel> lastLevelRef = EMPTY_LEVEL_REF;
+    private static WorldSlot lastSlot;
+    private static boolean blockChangeListenerRegistered;
 
     static {
         Arrays.fill(ALL_AIR_SECTION, (byte) VOXEL_AIR);
@@ -65,19 +72,15 @@ public final class FFRustWorldBridge {
     }
 
     public static void onLevelPreTick(ServerLevel level) {
-        if (level == null
+        if (FLUIDLOGGED_LOADED
+                || level == null
                 || !RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS)
                 || !NativeBridgeLoader.isNativeActive()) {
             return;
         }
-        WorldSlot slot;
-        synchronized (WORLDS) {
-            slot = WORLDS.get(level);
-        }
+        WorldSlot slot = getExistingSlot(level);
         if (slot != null && slot.handle > 0L) {
             slot.tickEpoch++;
-            slot.residentSections.clear();
-            slot.ringCursor = 0;
             TickRustNative.nativeCompatFFBeginTick(slot.handle, slot.tickEpoch);
         }
     }
@@ -89,6 +92,10 @@ public final class FFRustWorldBridge {
         WorldSlot slot;
         synchronized (WORLDS) {
             slot = WORLDS.remove(level);
+            if (lastLevelRef.get() == level) {
+                lastLevelRef = EMPTY_LEVEL_REF;
+                lastSlot = null;
+            }
         }
         freeSlot(slot);
     }
@@ -97,19 +104,17 @@ public final class FFRustWorldBridge {
         if (level == null || chunkPos == null) {
             return;
         }
-        WorldSlot slot;
-        synchronized (WORLDS) {
-            slot = WORLDS.get(level);
-        }
+        WorldSlot slot = getExistingSlot(level);
         if (slot == null || slot.handle <= 0L) {
             return;
         }
+        flushDirtyPatches(slot);
         boolean nativeActive = NativeBridgeLoader.isNativeActive();
         int minSy = level.getMinSection();
         int maxSy = level.getMaxSection();
         for (int sy = minSy; sy < maxSy; sy++) {
             long secKey = SectionPos.asLong(chunkPos.x, sy, chunkPos.z);
-            if (slot.residentSections.remove(secKey) != 0 && nativeActive) {
+            if (slot.residentSections.remove(secKey) != 0L && nativeActive) {
                 TickRustNative.nativeCompatFFEvictSection(slot.handle, chunkPos.x, sy, chunkPos.z);
             }
         }
@@ -118,6 +123,8 @@ public final class FFRustWorldBridge {
     public static void clearAll() {
         WorldSlot[] toFree;
         synchronized (WORLDS) {
+            lastLevelRef = EMPTY_LEVEL_REF;
+            lastSlot = null;
             if (WORLDS.isEmpty()) {
                 return;
             }
@@ -130,17 +137,19 @@ public final class FFRustWorldBridge {
     }
 
     public static void onBlockStateChanged(ServerLevel level, BlockPos pos, BlockState newState) {
-        if (level == null
+        onBlockStateChanged(level, pos, null, newState);
+    }
+
+    public static void onBlockStateChanged(ServerLevel level, BlockPos pos, BlockState oldState, BlockState newState) {
+        if (FLUIDLOGGED_LOADED
+                || level == null
                 || pos == null
                 || newState == null
                 || !RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS)
                 || !NativeBridgeLoader.isNativeActive()) {
             return;
         }
-        WorldSlot slot;
-        synchronized (WORLDS) {
-            slot = WORLDS.get(level);
-        }
+        WorldSlot slot = getExistingSlot(level);
         if (slot == null || slot.handle <= 0L || slot.residentSections.isEmpty()) {
             return;
         }
@@ -148,39 +157,56 @@ public final class FFRustWorldBridge {
         int sy = pos.getY() >> 4;
         int cz = pos.getZ() >> 4;
         long secKey = SectionPos.asLong(cx, sy, cz);
-        int fluidId = slot.residentSections.get(secKey);
-        if (fluidId == 0) {
+        long mask = slot.residentSections.get(secKey);
+        if (mask == 0L) {
             return;
         }
-        Fluid canonical = FFFluidCaches.getCanonicalFluidById(fluidId);
-        if (canonical == null) {
+        if ((mask & OVERFLOW_FLUID_BIT) != 0L) {
+            flushDirtyPatches(slot);
             slot.residentSections.remove(secKey);
             TickRustNative.nativeCompatFFEvictSection(slot.handle, cx, sy, cz);
             return;
         }
-        int encoded = encodeVoxel(newState, canonical) & 0xFF;
-        TickRustNative.nativeCompatFFPatchVoxel(slot.handle, pos.getX(), pos.getY(), pos.getZ(), fluidId, encoded);
+        if (slot.lastDirtySecKey == secKey) {
+            if (++slot.lastDirtySecStreak > MAX_DIRTY_PATCHES) {
+                flushDirtyPatches(slot);
+                slot.residentSections.remove(secKey);
+                TickRustNative.nativeCompatFFEvictSection(slot.handle, cx, sy, cz);
+                slot.lastDirtySecStreak = 0;
+                return;
+            }
+        } else {
+            slot.lastDirtySecKey = secKey;
+            slot.lastDirtySecStreak = 1;
+        }
+        int needed = Long.bitCount(mask);
+        if (slot.dirtyCount + needed > MAX_DIRTY_PATCHES) {
+            flushDirtyPatches(slot);
+        }
+        long rem = mask;
+        while (rem != 0L) {
+            int bit = Long.numberOfTrailingZeros(rem);
+            rem &= rem - 1L;
+            int fluidId = bit + 1;
+            Fluid canonical = FFFluidCaches.getCanonicalFluidById(fluidId);
+            if (canonical == null) {
+                flushDirtyPatches(slot);
+                slot.residentSections.remove(secKey);
+                TickRustNative.nativeCompatFFEvictSection(slot.handle, cx, sy, cz);
+                return;
+            }
+            byte[] lut = FFFluidCaches.getVoxelLut(fluidId);
+            int encoded = FFFluidCaches.encodeVoxelCached(newState, canonical, fluidId, lut) & 0xFF;
+            slot.enqueuePatch(pos.getX(), pos.getY(), pos.getZ(), fluidId, encoded);
+        }
     }
 
     public static byte encodeVoxel(BlockState bs, Fluid canonicalFluid) {
-        if (bs.isAir()) {
-            return bs.is(Blocks.VOID_AIR) ? (byte) VOXEL_FALLBACK : (byte) VOXEL_AIR;
+        int fluidId = FFFluidCaches.getExistingFluidId(canonicalFluid);
+        if (fluidId > 0) {
+            return FFFluidCaches.encodeVoxelCached(bs, canonicalFluid, fluidId, FFFluidCaches.getVoxelLut(fluidId));
         }
-        if (bs.getBlock() instanceof LiquidBlock) {
-            if (bs.hasBlockEntity()) {
-                return (byte) VOXEL_FALLBACK;
-            }
-            FluidState fs = bs.getFluidState();
-            if (fs.isEmpty()) {
-                return (byte) VOXEL_FALLBACK;
-            }
-            if (FFFluidUtils.isSame(fs.getType(), canonicalFluid)) {
-                int amt = fs.getAmount();
-                return (amt >= 1 && amt <= 8) ? (byte) (VOXEL_SIMPLE_LIQUID | amt) : (byte) VOXEL_FALLBACK;
-            }
-            return (byte) VOXEL_FOREIGN_FLUID;
-        }
-        return FFFluidCaches.getStaticSolidVoxelClass(bs);
+        return FFFluidCaches.encodeVoxelSlow(bs, canonicalFluid);
     }
 
     public static int solveSlope(
@@ -192,7 +218,7 @@ public final class FFRustWorldBridge {
             boolean onlyFindDrops,
             int permIndex
     ) {
-        if (!NativeBridgeLoader.isNativeActive() || maxDist < 1 || maxDist > 8) {
+        if (FLUIDLOGGED_LOADED || !NativeBridgeLoader.isNativeActive() || maxDist < 1 || maxDist > 8) {
             return STATUS_FALLBACK_JAVA;
         }
         int fluidId = FFFluidCaches.getOrAssignFluidId(canonicalFluid);
@@ -203,28 +229,29 @@ public final class FFRustWorldBridge {
         if (slot == null || slot.handle <= 0L) {
             return STATUS_FALLBACK_JAVA;
         }
-        try (DirectBufferPool.Lease metaLease = DirectBufferPool.acquire(16)) {
-            ByteBuffer meta = metaLease.buffer();
-            int ox = pos.getX();
-            int oy = pos.getY();
-            int oz = pos.getZ();
-            int mustFind = onlyFindDrops ? 1 : 0;
+        flushDirtyPatches(slot);
+        int ox = pos.getX();
+        int oy = pos.getY();
+        int oz = pos.getZ();
+        int mustFind = onlyFindDrops ? 1 : 0;
+        try {
             for (int attempt = 0; attempt <= MAX_SLOPE_UPLOADS; attempt++) {
-                int rc = TickRustNative.nativeCompatFFSolveSlope(
-                        slot.handle, ox, oy, oz, fluidId, myAmount, maxDist, mustFind, permIndex, meta
+                long packed = TickRustNative.nativeCompatFFSolveSlopePacked(
+                        slot.handle, ox, oy, oz, fluidId, myAmount, maxDist, mustFind, permIndex
                 );
-                if (rc == STATUS_NEED_SECTION) {
+                if (TickRustNative.isPackedNeedSection(packed)) {
                     if (attempt == MAX_SLOPE_UPLOADS) {
                         return STATUS_FALLBACK_JAVA;
                     }
-                    int cx = meta.getInt(0);
-                    int sy = meta.getInt(4);
-                    int cz = meta.getInt(8);
+                    int cx = TickRustNative.decodePackedSectionX(packed);
+                    int sy = TickRustNative.decodePackedSectionY(packed);
+                    int cz = TickRustNative.decodePackedSectionZ(packed);
                     if (!uploadSection(level, slot, cx, sy, cz, canonicalFluid, fluidId)) {
                         return STATUS_FALLBACK_JAVA;
                     }
                     continue;
                 }
+                int rc = TickRustNative.decodePackedStatus(packed);
                 if (rc >= -1 && rc <= 3) {
                     return rc;
                 }
@@ -248,7 +275,8 @@ public final class FFRustWorldBridge {
             boolean notifyListeners,
             BlockState startState
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS)
+        if (FLUIDLOGGED_LOADED
+                || !RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS)
                 || !NativeBridgeLoader.isNativeActive()
                 || !(levelAccessor instanceof ServerLevel level)
                 || startState != null
@@ -277,13 +305,14 @@ public final class FFRustWorldBridge {
         if (slot == null || slot.handle <= 0L) {
             return null;
         }
+        flushDirtyPatches(slot);
         int flags = (doUp ? 1 : 0) | (doDown ? 2 : 0) | (ignoreStart ? 4 : 0) | (notifyListeners ? 8 : 0);
         int outCap = notifyListeners ? Math.max(16, maxDepth + 8) : Math.max(16, amountToPlace + 4);
         int outBytes = outCap * 16;
         long rngSeed = level.getRandom().nextLong();
 
-        try (DirectBufferPool.Lease outLease = DirectBufferPool.acquire(outBytes)) {
-            ByteBuffer outBuf = outLease.buffer();
+        try {
+            ByteBuffer outBuf = slot.placeOutBuf.ensureCapacity(outBytes);
             int ox = startPos.getX();
             int oy = startPos.getY();
             int oz = startPos.getZ();
@@ -363,40 +392,92 @@ public final class FFRustWorldBridge {
         if (sectionIdx < 0 || sectionIdx >= chunk.getSectionsCount()) {
             return false;
         }
+        flushDirtyPatches(slot);
         LevelChunkSection section = chunk.getSection(sectionIdx);
-        try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(4096)) {
-            ByteBuffer buf = lease.buffer();
-            buf.clear();
-            if (section == null || section.hasOnlyAir()) {
-                buf.put(ALL_AIR_SECTION, 0, 4096);
-            } else {
-                byte[] scratch = slot.sectionScratch;
-                int idx = 0;
-                for (int ly = 0; ly < 16; ly++) {
-                    for (int lz = 0; lz < 16; lz++) {
-                        for (int lx = 0; lx < 16; lx++) {
-                            BlockState bs = section.getBlockState(lx, ly, lz);
-                            scratch[idx++] = encodeVoxel(bs, canonicalFluid);
+        ByteBuffer buf = slot.uploadBuf.ensureCapacity(4096);
+        if (section == null || section.hasOnlyAir()) {
+            buf.put(ALL_AIR_SECTION, 0, 4096);
+        } else {
+            byte[] scratch = slot.sectionScratch;
+            byte[] lut = FFFluidCaches.getVoxelLut(fluidId);
+            int idx = 0;
+            for (int ly = 0; ly < 16; ly++) {
+                for (int lz = 0; lz < 16; lz++) {
+                    for (int lx = 0; lx < 16; lx++) {
+                        BlockState bs = section.getBlockState(lx, ly, lz);
+                        int sid = Block.BLOCK_STATE_REGISTRY.getId(bs);
+                        byte v = (lut != null && sid >= 0 && sid < lut.length) ? lut[sid] : 0;
+                        if (v == 0) {
+                            v = FFFluidCaches.encodeVoxelCached(bs, canonicalFluid, fluidId, lut);
+                            if (lut != null && sid >= lut.length) {
+                                lut = FFFluidCaches.getVoxelLut(fluidId);
+                            }
                         }
+                        scratch[idx++] = v;
                     }
                 }
-                buf.put(scratch, 0, 4096);
             }
-            buf.flip();
-            int rc = TickRustNative.nativeCompatFFUploadSection(slot.handle, cx, sy, cz, fluidId, slot.tickEpoch, buf);
-            if (rc < 0) {
-                return false;
+            buf.put(scratch, 0, 4096);
+        }
+        buf.flip();
+        int rc = TickRustNative.nativeCompatFFUploadSection(slot.handle, cx, sy, cz, fluidId, slot.tickEpoch, buf);
+        if (rc < 0) {
+            return false;
+        }
+        slot.trackResidentSection(SectionPos.asLong(cx, sy, cz), fluidId);
+        return true;
+    }
+
+    private static void flushDirtyPatches(WorldSlot slot) {
+        int n = slot.dirtyCount;
+        if (n <= 0) {
+            return;
+        }
+        slot.dirtyCount = 0;
+        slot.lastDirtySecStreak = 0;
+        if (slot.handle <= 0L || !NativeBridgeLoader.isNativeActive()) {
+            return;
+        }
+        ByteBuffer buf = slot.patchBuf.ensureCapacity(n * 20);
+        for (int i = 0; i < n; i++) {
+            int off = i * 20;
+            buf.putInt(off, slot.dirtyX[i]);
+            buf.putInt(off + 4, slot.dirtyY[i]);
+            buf.putInt(off + 8, slot.dirtyZ[i]);
+            buf.putInt(off + 12, slot.dirtyFluid[i]);
+            buf.putInt(off + 16, slot.dirtyVoxel[i]);
+        }
+        TickRustNative.nativeCompatFFPatchBatch(slot.handle, buf, n);
+    }
+
+    private static WorldSlot getExistingSlot(ServerLevel level) {
+        if (lastLevelRef.get() == level) {
+            WorldSlot s = lastSlot;
+            if (s != null && s.handle > 0L) {
+                return s;
             }
-            slot.trackResidentSection(SectionPos.asLong(cx, sy, cz), fluidId);
-            return true;
+        }
+        synchronized (WORLDS) {
+            WorldSlot existing = WORLDS.get(level);
+            if (existing != null && existing.handle > 0L) {
+                lastLevelRef = new WeakReference<>(level);
+                lastSlot = existing;
+            }
+            return existing;
         }
     }
 
     private static WorldSlot getOrCreateSlot(ServerLevel level) {
+        WorldSlot existing = getExistingSlot(level);
+        if (existing != null && existing.handle > 0L) {
+            return existing;
+        }
         synchronized (WORLDS) {
-            WorldSlot existing = WORLDS.get(level);
-            if (existing != null && existing.handle > 0L) {
-                return existing;
+            WorldSlot again = WORLDS.get(level);
+            if (again != null && again.handle > 0L) {
+                lastLevelRef = new WeakReference<>(level);
+                lastSlot = again;
+                return again;
             }
             if (!NativeBridgeLoader.isNativeActive()) {
                 return null;
@@ -407,6 +488,12 @@ public final class FFRustWorldBridge {
             }
             WorldSlot created = new WorldSlot(handle);
             WORLDS.put(level, created);
+            lastLevelRef = new WeakReference<>(level);
+            lastSlot = created;
+            if (!blockChangeListenerRegistered && !FLUIDLOGGED_LOADED) {
+                blockChangeListenerRegistered = true;
+                CoreVoxelGridBridge.registerBlockChangeListener(FFRustWorldBridge::onBlockStateChanged);
+            }
             return created;
         }
     }
@@ -417,8 +504,12 @@ public final class FFRustWorldBridge {
         }
         long h = slot.handle;
         slot.handle = 0L;
+        slot.dirtyCount = 0;
         slot.residentSections.clear();
-        if (h > 0L && NativeBridgeLoader.status() == NativeStatus.ACTIVE) {
+        slot.uploadBuf.release();
+        slot.patchBuf.release();
+        slot.placeOutBuf.release();
+        if (h > 0L && NativeBridgeLoader.isLibraryLoaded()) {
             try {
                 TickRustNative.nativeArenaFree(h);
             } catch (Throwable ignored) {
@@ -429,22 +520,49 @@ public final class FFRustWorldBridge {
     private static final class WorldSlot {
         long handle;
         int tickEpoch = 1;
-        final Long2IntOpenHashMap residentSections = new Long2IntOpenHashMap(256);
+        final Long2LongOpenHashMap residentSections = new Long2LongOpenHashMap(256);
         final long[] evictionRing = new long[MAX_SECTIONS_PER_WORLD];
         int ringCursor = 0;
         final byte[] sectionScratch = new byte[4096];
 
+        final int[] dirtyX = new int[MAX_DIRTY_PATCHES];
+        final int[] dirtyY = new int[MAX_DIRTY_PATCHES];
+        final int[] dirtyZ = new int[MAX_DIRTY_PATCHES];
+        final int[] dirtyFluid = new int[MAX_DIRTY_PATCHES];
+        final int[] dirtyVoxel = new int[MAX_DIRTY_PATCHES];
+        int dirtyCount = 0;
+        long lastDirtySecKey = Long.MIN_VALUE;
+        int lastDirtySecStreak = 0;
+
+        final PinnedDirectBuffer uploadBuf = new PinnedDirectBuffer(4096);
+        final PinnedDirectBuffer patchBuf = new PinnedDirectBuffer(MAX_DIRTY_PATCHES * 20);
+        final PinnedDirectBuffer placeOutBuf = new PinnedDirectBuffer(65536);
+
         WorldSlot(long handle) {
             this.handle = handle;
-            this.residentSections.defaultReturnValue(0);
+            this.residentSections.defaultReturnValue(0L);
+        }
+
+        void enqueuePatch(int bx, int by, int bz, int fluidId, int encodedVoxel) {
+            if (dirtyCount >= MAX_DIRTY_PATCHES) {
+                flushDirtyPatches(this);
+            }
+            int i = dirtyCount++;
+            dirtyX[i] = bx;
+            dirtyY[i] = by;
+            dirtyZ[i] = bz;
+            dirtyFluid[i] = fluidId;
+            dirtyVoxel[i] = encodedVoxel;
         }
 
         void trackResidentSection(long secKey, int fluidId) {
-            int prev = residentSections.put(secKey, fluidId);
-            if (prev == 0) {
+            long bit = (fluidId >= 1 && fluidId <= 63) ? (1L << (fluidId - 1)) : OVERFLOW_FLUID_BIT;
+            long prev = residentSections.get(secKey);
+            residentSections.put(secKey, prev | bit);
+            if (prev == 0L) {
                 if (residentSections.size() > MAX_SECTIONS_PER_WORLD) {
                     long victim = evictionRing[ringCursor];
-                    if (victim != secKey && residentSections.remove(victim) != 0 && handle > 0L) {
+                    if (victim != secKey && residentSections.remove(victim) != 0L && handle > 0L) {
                         TickRustNative.nativeCompatFFEvictSection(
                                 handle, SectionPos.x(victim), SectionPos.y(victim), SectionPos.z(victim)
                         );

@@ -1,27 +1,173 @@
 package me.thanhtnt2.tickrust.compat.hbm;
 
+import com.hbm.tileentity.machine.TileEntityMachineRadarNT;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import me.thanhtnt2.tickrust.TickRust;
+import me.thanhtnt2.tickrust.config.RuntimeFlags;
+import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class HbmFastCaches {
     private static final int MAX_ID_CACHE = 4096;
+    private static final int RADAR_IDLE_TICKS = 40;
     private static final Map<String, ResourceLocation> PARSED_IDS = new ConcurrentHashMap<>(256);
     private static final Map<ResourceKey<Level>, String> DIM_STRINGS = new ConcurrentHashMap<>(16);
 
     private static final ThreadLocal<ByteBuf> PACK_SCRATCH = ThreadLocal.withInitial(() -> Unpooled.buffer(512));
     private static final ThreadLocal<byte[]> PREBUILT_PAYLOAD = new ThreadLocal<>();
 
+    private static final Map<ServerLevel, HashMap<String, Object>> SAVED_DATA_CACHE = new WeakHashMap<>();
+    private static WeakReference<ServerLevel> lastSavedDataLevelRef;
+    private static HashMap<String, Object> lastSavedDataMap;
+
+    private static volatile int lastRadarTick = Integer.MIN_VALUE;
+    private static volatile int lastRadarPopulatedTick = Integer.MIN_VALUE;
+    private static volatile boolean radarGracePending = false;
+
+    static {
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.HBM_IDLE_SYNC_AND_PACK, HbmFastCaches::clearSavedDataCache);
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.HBM_RBMK_AND_MACHINES, () -> {
+            radarGracePending = true;
+            lastRadarTick = Integer.MIN_VALUE;
+            lastRadarPopulatedTick = Integer.MIN_VALUE;
+        });
+        TickRust.registerLevelUnloadHook(HbmFastCaches::onLevelUnload);
+        TickRust.registerUnloadHook(HbmFastCaches::clearAll);
+    }
+
     private HbmFastCaches() {
+    }
+
+    public static void markRadarActive(Level level) {
+        if (level instanceof ServerLevel serverLevel) {
+            MinecraftServer server = serverLevel.getServer();
+            if (server != null) {
+                lastRadarTick = server.getTickCount();
+                radarGracePending = false;
+            }
+        }
+    }
+
+    public static void markRadarPopulated(MinecraftServer server) {
+        if (server != null) {
+            lastRadarPopulatedTick = server.getTickCount();
+        }
+    }
+
+    public static void ensureRadarPopulated(Level level) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        MinecraftServer server = serverLevel.getServer();
+        if (server == null) {
+            return;
+        }
+        int now = server.getTickCount();
+        lastRadarTick = now;
+        radarGracePending = false;
+        if (lastRadarPopulatedTick != now) {
+            lastRadarPopulatedTick = now;
+            TileEntityMachineRadarNT.updateSystem(server);
+        }
+    }
+
+    public static boolean shouldSkipRadarUpdate(MinecraftServer server) {
+        if (server == null) {
+            return false;
+        }
+        int now = server.getTickCount();
+        if (radarGracePending) {
+            radarGracePending = false;
+            lastRadarTick = now;
+            return false;
+        }
+        int last = lastRadarTick;
+        if (last == Integer.MIN_VALUE) {
+            return true;
+        }
+        return (now - last) > RADAR_IDLE_TICKS;
+    }
+
+    public static Object getSavedData(ServerLevel level, String name) {
+        if (level == null || name == null) {
+            return null;
+        }
+        HashMap<String, Object> map = getSavedDataMapIfPresent(level);
+        return map == null ? null : map.get(name);
+    }
+
+    public static void putSavedDataIfAbsent(ServerLevel level, String name, Object data) {
+        if (level == null || name == null || data == null) {
+            return;
+        }
+        HashMap<String, Object> fast = getSavedDataMapIfPresent(level);
+        if (fast != null && fast.get(name) == data) {
+            return;
+        }
+        synchronized (SAVED_DATA_CACHE) {
+            HashMap<String, Object> map = SAVED_DATA_CACHE.get(level);
+            if (map == null) {
+                map = new HashMap<>(16);
+                SAVED_DATA_CACHE.put(level, map);
+            }
+            if (map.size() < 256) {
+                map.put(name, data);
+            }
+            lastSavedDataLevelRef = new WeakReference<>(level);
+            lastSavedDataMap = map;
+        }
+    }
+
+    public static void onLevelUnload(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        synchronized (SAVED_DATA_CACHE) {
+            SAVED_DATA_CACHE.remove(level);
+            WeakReference<ServerLevel> ref = lastSavedDataLevelRef;
+            if (ref != null && ref.get() == level) {
+                lastSavedDataLevelRef = null;
+                lastSavedDataMap = null;
+            }
+        }
+    }
+
+    public static void clearSavedDataCache() {
+        synchronized (SAVED_DATA_CACHE) {
+            SAVED_DATA_CACHE.clear();
+            lastSavedDataLevelRef = null;
+            lastSavedDataMap = null;
+        }
+    }
+
+    private static HashMap<String, Object> getSavedDataMapIfPresent(ServerLevel level) {
+        WeakReference<ServerLevel> ref = lastSavedDataLevelRef;
+        if (ref != null && ref.get() == level) {
+            return lastSavedDataMap;
+        }
+        synchronized (SAVED_DATA_CACHE) {
+            HashMap<String, Object> map = SAVED_DATA_CACHE.get(level);
+            if (map != null) {
+                lastSavedDataLevelRef = new WeakReference<>(level);
+                lastSavedDataMap = map;
+            }
+            return map;
+        }
     }
 
     public static ResourceLocation parseIdCached(String raw) {
@@ -152,5 +298,9 @@ public final class HbmFastCaches {
         PARSED_IDS.clear();
         DIM_STRINGS.clear();
         PREBUILT_PAYLOAD.remove();
+        clearSavedDataCache();
+        lastRadarTick = Integer.MIN_VALUE;
+        lastRadarPopulatedTick = Integer.MIN_VALUE;
+        radarGracePending = false;
     }
 }

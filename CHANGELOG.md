@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.0.0]
+
+### Added
+- **Persistent Off-Heap Rust Voxel Collision Grid:** Added a lazy 4-bit `16x16x16` section cache (`voxel_grid.rs`, `CoreVoxelGridBridge`, shared `CoreLevelChunkSyncMixin`) synced via `LevelChunk.setBlockState` and `ChunkEvent.Unload`. Powers on-demand Rust A\* pathfinding (removing eager `NodeEvaluator.getPathType` scans) and Rust 3D DDA line-of-sight raycasting (`Sensing` / `LivingEntity`).
+- **Batched Rust Item & XP Orb Spatial Merge:** Added `nativeCoreEntitySpatialMerge` (`CORE_ITEM_XP_MERGE`) inside the per-tick spatial pass (`>= 32` items/orbs), respecting `ServerCore` merge radii and standing down XP merge automatically when `Clumps` is loaded.
+- **Adaptive MSPT Governor (Opt-In, OFF by Default):** Added real-time Rust EWMA + 64-tick P95 tick-budget engine (`governor.rs`, `CoreMsptGovernor`) with Deficit Round-Robin pacing, hardware profiles (`BALANCED`, `LOW_END`, `HIGH_END`, `CUSTOM`), non-destructive `BoundTickingBlockEntity` / `ServerLevel.tickNonPassenger` hooks, and a strict **Tier-0 Never-Throttle Safety Allowlist** protecting players, mounts, bosses, projectiles, explosives, nearby blocks (`<= 24` blocks), open menus, nuclear reactors/boilers/turbines, life-support, and storage controllers.
+- **3-Level Logging & Rust Nanosecond HDR Profiler:** Added `TickRustLogLevel` (`NORMAL` / `DEBUG` / `VERBOSE`), 64-bin log2 nanosecond HDR latency histograms (`p50/p95/p99/max`) in `telemetry.rs`, live per-`BlockEntityType` profiling during `/tickrust profile <seconds|stop>`, `/tickrust diag [dump]` report export to `logs/tickrust/`, and `/tickrust loglevel`.
+- **Zero-Overhead Native Bridge Infrastructure:** Added server-thread `PinnedDirectBuffer` (zero `Lease`, zero per-call CAS) and sharded Rust `ArenaRegistry` (`RwLock<Vec<Mutex<Slot>>>`).
+- **Tracker & Neighbor Pipeline Upgrades:** Added distance-adaptive `ServerEntity.sendChanges` coalescing (`ServerEntityCoalesceMixin`) and extended `CollectingNeighborUpdaterMixin` with same-cascade dedup for `MultiNeighborUpdate` and `ShapeUpdate`.
+- **Live Mixin Status & Automatic Ecosystem Stand-Down:** Recorded per-mixin decisions (`APPLIED`, `DISABLED_STARTUP`, `MISSING_MOD`, `STOOD_DOWN`) in `TickRustMixinPlugin`; added automatic stand-downs for `FluidLogged` (FlowingFluids mixins), `Collections of Optimizations` (`BornInChaosAnimationMixin`, `AdAstraGravityApiMixin`), and `Clumps` (`ExperienceOrbMergeMixin`).
+- **New Optional Compat Modules:** Added `HydraKernel` zero-node chunk guards (`COMPAT_HYDRAKERNEL`), `SarosSlopes` section-indexed fluid fast-reject (`COMPAT_SAROSSLOPES`), `Cable Facades` weak per-level/chunk cache (`COMPAT_CABLE_FACADES`), `FastLeafDecay` + `TreeHarvester` leaf-section guards (`COMPAT_LEAF_EVENTS`), `AdChimneys` emitter-block cache + `AdPother` non-BE skip, `NuclearRadiation` block-source/entity-dose fast paths, and `HBM` radar idle skip + `GolemCore` saved-data cache.
+
+### Changed
+- **YACL 3.8.2 Config UI Overhaul & Localization:** Rebuilt the config screen into a Core-first 5-tab layout (`Overview & Status`, `Core Engine`, `Adaptive MSPT Governor`, `Logging & Diagnostics`, and dynamically hidden `Mod Compatibility (Loaded)`) with live Optimization Ecosystem & Supported Compat Mods status tables, collapsed advanced/not-installed sections, and full `en_us.json` localization.
+- **Zero-Allocation Entity Spatial Hash:** Rewrote `spatial.rs` to a `thread_local!` intrusive open-addressed hash table; gated `CoreEntitySpatialEngine` on active-player dimensions (`>= 64` pushable entities), removed per-entity `EntitySelector.pushableBy` lambda allocations, and removed the full-world `NearestLivingEntitySensor` scan.
+- **Module Config Cleanup:** Bound explicit `requiredModIds` onto every `TickRustModuleId`, split `COMPAT_CREATE_AND_SABLE` into `COMPAT_CREATE` and `COMPAT_SABLE`, removed unused `COMPAT_STORAGE_AND_MULTIBLOCKS`, and updated `COMPAT_MISC_IDLE_GUARDS` descriptions.
+- **Core Micro-Optimizations:** Upgraded `DirectBufferPool` to O(1) power-of-two stacks, precomputed 1352 explosion ray directions in a Rust `OnceLock` LUT without copying attenuation buffers, and raised `CorePotentialEngine` native threshold from `8` to `64`.
+- **Release Metadata:** Bumped mod version, Rust crate version, and `NativeBridgeLoader` fallback version to `2.0.0`.
+
+### Fixed
+- **Flowing Fluids 1-Tick Cache Wipe:** Fixed `FFRustWorldBridge` and `flowing_fluids.rs` invalidating resident sections every tick; cached fluid sections now persist across ticks via LRU eviction with multi-fluid patching, O(1) state-ID voxel LUTs, batched dirty patches, and zero-buffer packed `jlong` slope responses.
+- **Redundant Cache-Hit Locking:** Fixed `@At("RETURN")` in `SensingMixin` executing and acquiring locks after a `HEAD` cache hit, and made `FFFluidCaches` (`infiniteBiome` CoW map and `nonDisplacer` state-ID LUT) lock-free on cache hits.
+- **Sable & Serene Seasons Compat Overhead:** Replaced generic `MethodHandle.invoke` in `SableCompatSupport` with `invokeExact` plus empty-scene fast exit, and added a chunk snow/ice cache invalidated on block changes for `SereneSeasonsMeltMixin`.
+- **Tracker Player-Hash Scaling:** Precomputed quantized player position hashes once per tick per level instead of `O(E*P)` per entity in `ChunkMapTrackerMixin`.
+- **WaterFluid Destroy Fast-Path:** Fast-checked vanilla `Blocks.WATER` / `Blocks.LAVA` ahead of `getLootTable()` in `WaterFluidBeforeDestroyMixin`.
+
 ## [1.0.1]
 
 ### Added

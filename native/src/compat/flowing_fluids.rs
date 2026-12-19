@@ -1,11 +1,12 @@
 use crate::arena;
 use crate::ffi::{
-    write_i32_le, ERR_INVALID_ARGUMENT, ERR_INVALID_HANDLE, ERR_OUTPUT_CAPACITY,
+    pack_need_section, pack_status, read_i32_le, write_i32_le, ERR_INVALID_ARGUMENT,
+    ERR_INVALID_HANDLE, ERR_OUTPUT_CAPACITY,
 };
+pub use crate::ffi::{STATUS_FALLBACK_JAVA, STATUS_NEED_SECTION};
 use rustc_hash::FxHashMap;
 
-pub const STATUS_FALLBACK_JAVA: i32 = -10;
-pub const STATUS_NEED_SECTION: i32 = -11;
+pub const PATCH_BATCH_RECORD_BYTES: usize = 20;
 
 pub const VOXEL_AMOUNT_MASK: u8 = 0x0F;
 pub const VOXEL_FOREIGN_AMOUNT: u8 = 9;
@@ -15,7 +16,6 @@ pub const VOXEL_SIMPLE_LIQUID: u8 = 0x40;
 pub const VOXEL_FALLBACK: u8 = 0x80;
 
 const MAX_SECTIONS: usize = 2_048;
-const STALE_EPOCH_AGE: u32 = 40;
 const SECTION_BYTES: usize = 4_096;
 const MAX_SLOPE_DIST: i32 = 8;
 const MAX_CONNECTED_DEPTH: i32 = 4_096;
@@ -127,7 +127,7 @@ struct SectionKey {
 
 struct SectionSlot {
     key: SectionKey,
-    tick_epoch: u32,
+    last_epoch: u32,
     last_use: u64,
     slice_ap: [u16; 16],
     slice_fb: [u16; 16],
@@ -222,6 +222,7 @@ impl SeenSet {
         let needed = (expected_entries.saturating_mul(2)).max(256).next_power_of_two();
         if needed > self.keys.len() {
             self.keys.resize(needed, 0);
+            self.gens.fill(0);
             self.gens.resize(needed, 0);
             self.mask = needed - 1;
             self.cur_gen = 1;
@@ -315,22 +316,7 @@ impl FFWorldCache {
     pub fn begin_tick(&mut self, tick_epoch: u32) -> i32 {
         self.current_epoch = tick_epoch;
         self.epoch_initialized = true;
-        let mut evicted = 0i32;
-        for (idx, slot_opt) in self.slots.iter_mut().enumerate() {
-            let should_evict = match slot_opt {
-                Some(slot) => tick_epoch.wrapping_sub(slot.tick_epoch) > STALE_EPOCH_AGE,
-                None => false,
-            };
-            if should_evict {
-                if let Some(slot) = slot_opt.take() {
-                    self.index.remove(&slot.key);
-                    self.free_slots.push(idx);
-                    self.live_sections -= 1;
-                    evicted += 1;
-                }
-            }
-        }
-        evicted
+        0
     }
 
     pub fn upload_section(
@@ -362,7 +348,7 @@ impl FFWorldCache {
 
         if let Some(&slot_idx) = self.index.get(&key) {
             if let Some(slot) = self.slots[slot_idx].as_mut() {
-                slot.tick_epoch = tick_epoch;
+                slot.last_epoch = tick_epoch;
                 slot.last_use = now;
                 slot.voxels.copy_from_slice(&voxels4096[..SECTION_BYTES]);
                 slot.recompute_summary();
@@ -375,7 +361,7 @@ impl FFWorldCache {
             let mut victim_score = (true, u64::MAX);
             for (idx, slot_opt) in self.slots.iter().enumerate() {
                 if let Some(slot) = slot_opt {
-                    let is_current = slot.tick_epoch == self.current_epoch;
+                    let is_current = slot.last_epoch == self.current_epoch;
                     let score = (is_current, slot.last_use);
                     if score < victim_score {
                         victim_score = score;
@@ -387,7 +373,7 @@ impl FFWorldCache {
                 if let Some(slot) = self.slots[vidx].as_mut() {
                     self.index.remove(&slot.key);
                     slot.key = key;
-                    slot.tick_epoch = tick_epoch;
+                    slot.last_epoch = tick_epoch;
                     slot.last_use = now;
                     slot.voxels.copy_from_slice(&voxels4096[..SECTION_BYTES]);
                     slot.recompute_summary();
@@ -401,7 +387,7 @@ impl FFWorldCache {
         boxed.copy_from_slice(&voxels4096[..SECTION_BYTES]);
         let mut slot = SectionSlot {
             key,
-            tick_epoch,
+            last_epoch: tick_epoch,
             last_use: now,
             slice_ap: [0; 16],
             slice_fb: [0; 16],
@@ -427,6 +413,27 @@ impl FFWorldCache {
         let cx = bx >> 4;
         let sy = by >> 4;
         let cz = bz >> 4;
+        let vidx = voxel_idx(bx, by, bz);
+
+        if fluid_id == 0 {
+            let mut patched = 0i32;
+            for i in 0..self.known_fluids.len() {
+                let key = SectionKey {
+                    cx,
+                    sy,
+                    cz,
+                    fluid_id: self.known_fluids[i],
+                };
+                if let Some(&slot_idx) = self.index.get(&key) {
+                    if let Some(slot) = self.slots[slot_idx].as_mut() {
+                        slot.patch(vidx, encoded);
+                        patched += 1;
+                    }
+                }
+            }
+            return patched;
+        }
+
         let key = SectionKey {
             cx,
             sy,
@@ -436,31 +443,107 @@ impl FFWorldCache {
         let mut patched = 0i32;
         if let Some(&slot_idx) = self.index.get(&key) {
             if let Some(slot) = self.slots[slot_idx].as_mut() {
-                if slot.tick_epoch == self.current_epoch {
-                    slot.patch(voxel_idx(bx, by, bz), encoded);
-                    patched = 1;
-                }
+                slot.patch(vidx, encoded);
+                patched = 1;
             }
         }
-        for i in 0..self.known_fluids.len() {
-            let other_fid = self.known_fluids[i];
-            if other_fid == fluid_id {
-                continue;
-            }
-            let other_key = SectionKey {
-                cx,
-                sy,
-                cz,
-                fluid_id: other_fid,
-            };
-            if let Some(slot_idx) = self.index.remove(&other_key) {
-                if self.slots[slot_idx].take().is_some() {
-                    self.free_slots.push(slot_idx);
-                    self.live_sections -= 1;
+
+        // Propagate fluid-invariant or fallback changes without evicting mixed fluid views
+        let other_encoded = if is_simple_liquid(encoded) {
+            Some(VOXEL_FALLBACK | VOXEL_FOREIGN_AMOUNT)
+        } else if is_air(encoded) || is_solid(encoded) {
+            Some(encoded)
+        } else if is_fallback(encoded) {
+            Some(VOXEL_FALLBACK)
+        } else {
+            None
+        };
+        if let Some(other_v) = other_encoded {
+            for i in 0..self.known_fluids.len() {
+                let other_fid = self.known_fluids[i];
+                if other_fid == fluid_id {
+                    continue;
+                }
+                let other_key = SectionKey {
+                    cx,
+                    sy,
+                    cz,
+                    fluid_id: other_fid,
+                };
+                if let Some(&slot_idx) = self.index.get(&other_key) {
+                    if let Some(slot) = self.slots[slot_idx].as_mut() {
+                        slot.patch(vidx, other_v);
+                    }
                 }
             }
         }
         patched
+    }
+
+    pub fn patch_batch(&mut self, in_buf: &[u8], count: usize) -> Result<i32, i32> {
+        let needed = count
+            .checked_mul(PATCH_BATCH_RECORD_BYTES)
+            .ok_or(ERR_INVALID_ARGUMENT)?;
+        if in_buf.len() < needed {
+            return Err(ERR_INVALID_ARGUMENT);
+        }
+        let mut total_patched = 0i32;
+        let mut i = 0usize;
+        while i < count {
+            let off0 = i * PATCH_BATCH_RECORD_BYTES;
+            let bx = read_i32_le(in_buf, off0);
+            let by = read_i32_le(in_buf, off0 + 4);
+            let bz = read_i32_le(in_buf, off0 + 8);
+            let fid0 = read_i32_le(in_buf, off0 + 12);
+            let enc0 = read_i32_le(in_buf, off0 + 16);
+            if !(0..=65_535).contains(&fid0) {
+                return Err(ERR_INVALID_ARGUMENT);
+            }
+
+            // Group contiguous distinct-fluid updates for the same block so fallback never clobbers own liquid
+            let mut end = i + 1;
+            let mut run_fids = [0u16; 8];
+            run_fids[0] = fid0 as u16;
+            let mut run_len = 1usize;
+            while end < count && run_len < run_fids.len() {
+                let off = end * PATCH_BATCH_RECORD_BYTES;
+                if read_i32_le(in_buf, off) != bx
+                    || read_i32_le(in_buf, off + 4) != by
+                    || read_i32_le(in_buf, off + 8) != bz
+                {
+                    break;
+                }
+                let fid = read_i32_le(in_buf, off + 12);
+                if !(0..=65_535).contains(&fid) {
+                    return Err(ERR_INVALID_ARGUMENT);
+                }
+                let f16 = fid as u16;
+                if run_fids[..run_len].contains(&f16) {
+                    break;
+                }
+                run_fids[run_len] = f16;
+                run_len += 1;
+                end += 1;
+            }
+
+            if run_len == 1 {
+                total_patched += self.patch_voxel(bx, by, bz, fid0 as u16, (enc0 & 0xFF) as u8);
+            } else {
+                for pass in 0..2 {
+                    for k in i..end {
+                        let off = k * PATCH_BATCH_RECORD_BYTES;
+                        let fid = read_i32_le(in_buf, off + 12) as u16;
+                        let enc = (read_i32_le(in_buf, off + 16) & 0xFF) as u8;
+                        let is_liq = is_simple_liquid(enc);
+                        if (pass == 0 && !is_liq) || (pass == 1 && is_liq) {
+                            total_patched += self.patch_voxel(bx, by, bz, fid, enc);
+                        }
+                    }
+                }
+            }
+            i = end;
+        }
+        Ok(total_patched)
     }
 
     pub fn evict_section(&mut self, cx: i32, sy: i32, cz: i32) -> i32 {
@@ -492,17 +575,13 @@ impl FFWorldCache {
             fluid_id,
         };
         let &slot_idx = self.index.get(&key)?;
-        let slot = self.slots[slot_idx].as_ref()?;
-        if slot.tick_epoch == self.current_epoch {
-            Some(slot_idx)
-        } else {
-            None
-        }
+        self.slots[slot_idx].as_ref()?;
+        Some(slot_idx)
     }
 
     #[inline]
     fn get_voxel_cached(
-        &self,
+        &mut self,
         bx: i32,
         by: i32,
         bz: i32,
@@ -518,6 +597,7 @@ impl FFWorldCache {
             let Some(idx) = self.lookup_slot(cx, sy, cz, fluid_id) else {
                 return Err((cx, sy, cz));
             };
+            self.touch_slot(idx);
             *cache = (cx, sy, cz, idx);
             idx
         };
@@ -529,11 +609,12 @@ impl FFWorldCache {
         self.use_clock = self.use_clock.wrapping_add(1);
         if let Some(slot) = self.slots[slot_idx].as_mut() {
             slot.last_use = self.use_clock;
+            slot.last_epoch = self.current_epoch;
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn solve_slope(
+    fn solve_slope_core(
         &mut self,
         ox: i32,
         oy: i32,
@@ -543,28 +624,15 @@ impl FFWorldCache {
         max_dist: i32,
         must_find_drop: bool,
         perm_index: i32,
-        out_meta16: &mut [u8],
-    ) -> i32 {
-        if out_meta16.len() < 16 {
-            return STATUS_FALLBACK_JAVA;
-        }
+    ) -> Result<i32, (i32, i32, i32)> {
         if !(1..=8).contains(&my_amount) || max_dist > MAX_SLOPE_DIST {
-            return STATUS_FALLBACK_JAVA;
+            return Ok(STATUS_FALLBACK_JAVA);
         }
 
         let mut sec_cache = (0i32, 0i32, 0i32, usize::MAX);
-        let origin_v = match self.get_voxel_cached(ox, oy, oz, fluid_id, &mut sec_cache) {
-            Ok(v) => v,
-            Err((cx, sy, cz)) => {
-                write_need_section(out_meta16, cx, sy, cz);
-                return STATUS_NEED_SECTION;
-            }
-        };
+        let origin_v = self.get_voxel_cached(ox, oy, oz, fluid_id, &mut sec_cache)?;
         if is_fallback(origin_v) {
-            return STATUS_FALLBACK_JAVA;
-        }
-        if sec_cache.3 != usize::MAX {
-            self.touch_slot(sec_cache.3);
+            return Ok(STATUS_FALLBACK_JAVA);
         }
 
         let perm = HORIZONTAL_PERMUTATIONS[perm_index.rem_euclid(24) as usize];
@@ -576,15 +644,9 @@ impl FFWorldCache {
             let d = dir_u8 as usize;
             let nx = ox + HORIZ_DX[d];
             let nz = oz + HORIZ_DZ[d];
-            let nv = match self.get_voxel_cached(nx, oy, nz, fluid_id, &mut sec_cache) {
-                Ok(v) => v,
-                Err((cx, sy, cz)) => {
-                    write_need_section(out_meta16, cx, sy, cz);
-                    return STATUS_NEED_SECTION;
-                }
-            };
+            let nv = self.get_voxel_cached(nx, oy, nz, fluid_id, &mut sec_cache)?;
             if is_fallback(nv) {
-                return STATUS_FALLBACK_JAVA;
+                return Ok(STATUS_FALLBACK_JAVA);
             }
             let namt = if is_simple_liquid(nv) {
                 (nv & VOXEL_AMOUNT_MASK) as i32
@@ -621,50 +683,44 @@ impl FFWorldCache {
         }
 
         if valid_len == 0 {
-            return -1;
+            return Ok(-1);
         }
 
         let deep_must_find_drop = must_find_drop || !found_steep;
         if max_dist < 1 {
-            return if deep_must_find_drop {
+            return Ok(if deep_must_find_drop {
                 -1
             } else {
                 valid_dirs[0] as i32
-            };
+            });
         }
 
         for i in 0..valid_len {
             let d = valid_dirs[i] as usize;
             if valid_amt[i] < drop_thresh {
-                return d as i32;
+                return Ok(d as i32);
             }
-            let bv = match self.get_voxel_cached(
+            let bv = self.get_voxel_cached(
                 ox + HORIZ_DX[d],
                 oy - 1,
                 oz + HORIZ_DZ[d],
                 fluid_id,
                 &mut sec_cache,
-            ) {
-                Ok(v) => v,
-                Err((cx, sy, cz)) => {
-                    write_need_section(out_meta16, cx, sy, cz);
-                    return STATUS_NEED_SECTION;
-                }
-            };
+            )?;
             if is_fallback(bv) {
-                return STATUS_FALLBACK_JAVA;
+                return Ok(STATUS_FALLBACK_JAVA);
             }
             if can_flow_down_voxel(bv) {
-                return d as i32;
+                return Ok(d as i32);
             }
         }
 
         if max_dist < 2 {
-            return if deep_must_find_drop {
+            return Ok(if deep_must_find_drop {
                 -1
             } else {
                 valid_dirs[0] as i32
-            };
+            });
         }
 
         let r = max_dist as usize;
@@ -707,15 +763,9 @@ impl FFWorldCache {
                 }
                 let wx = ox + nrx as i32;
                 let wz = oz + nrz as i32;
-                let nv = match self.get_voxel_cached(wx, oy, wz, fluid_id, &mut sec_cache) {
-                    Ok(v) => v,
-                    Err((cx, sy, cz)) => {
-                        write_need_section(out_meta16, cx, sy, cz);
-                        return STATUS_NEED_SECTION;
-                    }
-                };
+                let nv = self.get_voxel_cached(wx, oy, wz, fluid_id, &mut sec_cache)?;
                 if is_fallback(nv) {
-                    return STATUS_FALLBACK_JAVA;
+                    return Ok(STATUS_FALLBACK_JAVA);
                 }
                 visited[nidx] = 1;
                 if !can_spread_horiz(nv, search_amount) {
@@ -732,21 +782,15 @@ impl FFWorldCache {
                 } else if namt < drop_thresh {
                     true
                 } else {
-                    let bv = match self.get_voxel_cached(wx, oy - 1, wz, fluid_id, &mut sec_cache) {
-                        Ok(v) => v,
-                        Err((cx, sy, cz)) => {
-                            write_need_section(out_meta16, cx, sy, cz);
-                            return STATUS_NEED_SECTION;
-                        }
-                    };
+                    let bv = self.get_voxel_cached(wx, oy - 1, wz, fluid_id, &mut sec_cache)?;
                     if is_fallback(bv) {
-                        return STATUS_FALLBACK_JAVA;
+                        return Ok(STATUS_FALLBACK_JAVA);
                     }
                     can_flow_down_voxel(bv)
                 };
 
                 if is_drop {
-                    return root_dir as i32;
+                    return Ok(root_dir as i32);
                 }
                 if (next_depth as i32) < max_dist {
                     queue[tail] = (nrx, nrz, next_depth, root_dir);
@@ -755,10 +799,71 @@ impl FFWorldCache {
             }
         }
 
-        if deep_must_find_drop {
+        Ok(if deep_must_find_drop {
             -1
         } else {
             valid_dirs[0] as i32
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve_slope(
+        &mut self,
+        ox: i32,
+        oy: i32,
+        oz: i32,
+        fluid_id: u16,
+        my_amount: i32,
+        max_dist: i32,
+        must_find_drop: bool,
+        perm_index: i32,
+        out_meta16: &mut [u8],
+    ) -> i32 {
+        if out_meta16.len() < 16 {
+            return STATUS_FALLBACK_JAVA;
+        }
+        match self.solve_slope_core(
+            ox,
+            oy,
+            oz,
+            fluid_id,
+            my_amount,
+            max_dist,
+            must_find_drop,
+            perm_index,
+        ) {
+            Ok(code) => code,
+            Err((cx, sy, cz)) => {
+                write_need_section(out_meta16, cx, sy, cz);
+                STATUS_NEED_SECTION
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve_slope_packed(
+        &mut self,
+        ox: i32,
+        oy: i32,
+        oz: i32,
+        fluid_id: u16,
+        my_amount: i32,
+        max_dist: i32,
+        must_find_drop: bool,
+        perm_index: i32,
+    ) -> i64 {
+        match self.solve_slope_core(
+            ox,
+            oy,
+            oz,
+            fluid_id,
+            my_amount,
+            max_dist,
+            must_find_drop,
+            perm_index,
+        ) {
+            Ok(code) => pack_status(code),
+            Err((cx, sy, cz)) => pack_need_section(cx, sy, cz),
         }
     }
 
@@ -857,9 +962,6 @@ impl FFWorldCache {
         };
         if is_fallback(origin_v) || is_solid(origin_v) {
             return STATUS_FALLBACK_JAVA;
-        }
-        if sec_cache.3 != usize::MAX {
-            self.touch_slot(sec_cache.3);
         }
 
         if self.try_fast_reject_connected(ox, oy, oz, fluid_id, max_depth, do_up, do_down) {
@@ -1241,12 +1343,17 @@ mod tests {
         w.begin_tick(11);
         assert_eq!(
             w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64),
+            STATUS_FALLBACK_JAVA
+        );
+        assert_eq!(w.evict_section(0, 0, 0), 1);
+        assert_eq!(
+            w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64),
             STATUS_NEED_SECTION
         );
     }
 
     #[test]
-    fn lru_cap_enforces_2048_sections_and_stale_eviction() {
+    fn lru_cap_enforces_2048_sections_and_persists_across_ticks() {
         let mut w = FFWorldCache::new();
         w.begin_tick(1);
         let empty = fill_section(VOXEL_AIR);
@@ -1256,10 +1363,116 @@ mod tests {
         assert_eq!(w.live_sections, MAX_SECTIONS);
         assert!(w.estimated_bytes() <= MAX_SECTIONS * SECTION_BYTES);
 
-        let evicted = w.begin_tick(1 + STALE_EPOCH_AGE + 1);
-        assert_eq!(evicted, MAX_SECTIONS as i32);
-        assert_eq!(w.live_sections, 0);
-        assert_eq!(w.estimated_bytes(), 0);
+        let evicted = w.begin_tick(500);
+        assert_eq!(evicted, 0);
+        assert_eq!(w.live_sections, MAX_SECTIONS);
+        assert!(w.lookup_slot(32, 0, 0, 1).is_some());
+        assert!(w.lookup_slot(0, 0, 0, 1).is_none());
+
+        let mut meta = [0u8; 16];
+        let _ = w.solve_slope(32 * 16 + 8, 8, 8, 1, 5, 2, false, 0, &mut meta);
+        w.upload_section(9999, 0, 0, 1, 500, &empty).unwrap();
+        assert_eq!(w.live_sections, MAX_SECTIONS);
+        assert!(w.lookup_slot(32, 0, 0, 1).is_some());
+        assert!(w.lookup_slot(33, 0, 0, 1).is_none());
+    }
+
+    #[test]
+    fn cross_tick_persistence_and_multi_fluid_patch_batch() {
+        use crate::ffi::unpack_need_section;
+
+        let mut w = FFWorldCache::new();
+        w.begin_tick(1);
+
+        let mut water_sec = fill_section(VOXEL_FULL_SOLID);
+        let mut lava_sec = fill_section(VOXEL_FULL_SOLID);
+        for x in 4..=12 {
+            set_vox(&mut water_sec, x, 4, 8, VOXEL_SIMPLE_LIQUID | 4);
+            set_vox(&mut lava_sec, x, 8, 8, VOXEL_SIMPLE_LIQUID | 4);
+        }
+        set_vox(&mut water_sec, 8, 4, 8, VOXEL_SIMPLE_LIQUID | 5);
+        set_vox(&mut water_sec, 10, 3, 8, VOXEL_AIR);
+        set_vox(&mut lava_sec, 8, 8, 8, VOXEL_SIMPLE_LIQUID | 5);
+        set_vox(&mut lava_sec, 6, 7, 8, VOXEL_AIR);
+
+        w.upload_section(0, 0, 0, 1, 1, &water_sec).unwrap();
+        w.upload_section(0, 0, 0, 2, 1, &lava_sec).unwrap();
+        assert_eq!(w.live_sections, 2);
+
+        w.begin_tick(250);
+        assert_eq!(w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0), pack_status(1));
+        assert_eq!(w.solve_slope_packed(8, 8, 8, 2, 5, 4, false, 0), pack_status(3));
+
+        let mut batch = vec![0u8; 2 * PATCH_BATCH_RECORD_BYTES];
+        write_i32_le(&mut batch, 0, 10);
+        write_i32_le(&mut batch, 4, 3);
+        write_i32_le(&mut batch, 8, 8);
+        write_i32_le(&mut batch, 12, 1);
+        write_i32_le(&mut batch, 16, VOXEL_FULL_SOLID as i32);
+
+        write_i32_le(&mut batch, 20, 6);
+        write_i32_le(&mut batch, 24, 3);
+        write_i32_le(&mut batch, 28, 8);
+        write_i32_le(&mut batch, 32, 1);
+        write_i32_le(&mut batch, 36, VOXEL_AIR as i32);
+
+        assert_eq!(w.patch_batch(&batch, 2).unwrap(), 2);
+        assert_eq!(w.live_sections, 2);
+        assert_eq!(w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0), pack_status(3));
+        assert_eq!(w.solve_slope_packed(8, 8, 8, 2, 5, 4, false, 0), pack_status(3));
+
+        let none_packed = w.solve_slope_packed(8, 4, 8, 1, 5, 4, true, 0);
+        assert!(none_packed >= 0 && none_packed as i32 == 3);
+        w.patch_voxel(6, 3, 8, 1, VOXEL_FULL_SOLID);
+        let no_drop = w.solve_slope_packed(8, 4, 8, 1, 5, 4, true, 0);
+        assert!(no_drop >= 0);
+        assert_eq!(no_drop as i32, -1);
+
+        w.patch_voxel(7, 4, 8, 1, VOXEL_FALLBACK);
+        let fb = w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0);
+        assert!(fb >= 0);
+        assert_eq!(fb as i32, STATUS_FALLBACK_JAVA);
+
+        let miss = w.solve_slope_packed(-272, -64, -48, 1, 5, 4, false, 0);
+        assert!(miss < 0);
+        assert_eq!(unpack_need_section(miss), Some((-17, -4, -3)));
+
+        w.patch_voxel(7, 4, 8, 1, VOXEL_SIMPLE_LIQUID | 4);
+        let mut mixed_batch = vec![0u8; 2 * PATCH_BATCH_RECORD_BYTES];
+        write_i32_le(&mut mixed_batch, 0, 9);
+        write_i32_le(&mut mixed_batch, 4, 4);
+        write_i32_le(&mut mixed_batch, 8, 8);
+        write_i32_le(&mut mixed_batch, 12, 1);
+        write_i32_le(&mut mixed_batch, 16, (VOXEL_SIMPLE_LIQUID | 3) as i32);
+        write_i32_le(&mut mixed_batch, 20, 9);
+        write_i32_le(&mut mixed_batch, 24, 4);
+        write_i32_le(&mut mixed_batch, 28, 8);
+        write_i32_le(&mut mixed_batch, 32, 2);
+        write_i32_le(&mut mixed_batch, 36, (VOXEL_FALLBACK | VOXEL_FOREIGN_AMOUNT) as i32);
+        assert_eq!(w.patch_batch(&mixed_batch, 2).unwrap(), 2);
+        assert_eq!(w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0), pack_status(1));
+
+        assert_eq!(w.patch_voxel(7, 8, 8, 1, VOXEL_FALLBACK | VOXEL_FOREIGN_AMOUNT), 1);
+        assert_eq!(
+            w.solve_slope_packed(8, 8, 8, 2, 5, 4, false, 0),
+            pack_status(STATUS_FALLBACK_JAVA)
+        );
+    }
+
+    #[test]
+    fn seen_set_clears_stale_gen_on_consecutive_grows() {
+        let mut seen = SeenSet::new(256);
+        seen.reset(300);
+        assert!(seen.insert(12345));
+        assert!(seen.contains(12345));
+
+        seen.reset(700);
+        assert!(!seen.contains(12345));
+        assert!(seen.insert(12345));
+
+        seen.reset(1600);
+        assert!(!seen.contains(12345));
+        assert!(seen.insert(99999));
     }
 
     #[test]

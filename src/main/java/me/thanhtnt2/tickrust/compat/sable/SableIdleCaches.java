@@ -28,7 +28,7 @@ public final class SableIdleCaches {
     private static volatile Runnable liquidCacheClearer;
 
     static {
-        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_CREATE_AND_SABLE, SableIdleCaches::clearCaches);
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_SABLE, SableIdleCaches::clearCaches);
     }
 
     private SableIdleCaches() {

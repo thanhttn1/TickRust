@@ -1,0 +1,109 @@
+# TickRust Early Startup Mixin Configuration
+# Read by TickRustMixinPlugin BEFORE Minecraft/mod bytecode transformation.
+# Disabling a module here guarantees ZERO Mixin bytecode injection after restart.
+# Live runtime toggles are in config/tickrust-common.toml (and YACL GUI).
+
+[general]
+master_enabled = true
+log_level = "NORMAL"
+
+[core]
+# Core: Persistent Voxel Grid & Rust A* Pathfinding
+core_astar_pathfinding = true
+# Core: Rust Intrusive Spatial Hash Push
+core_entity_spatial_push = true
+# Core: Rust Batch Item & XP Spatial Merge
+core_item_xp_merge = true
+# Core: Voxel 3D-DDA Line-of-Sight & Symmetric Cache
+core_symmetric_los = true
+# Core: Tracker Hash & ServerEntity Coalescing
+core_tracker_diff = true
+# Core: Chunk-Clustered BE Ordering & Telemetry
+core_chunk_cluster_be = true
+# Core: Rust 3D-DDA Explosion Raymarcher
+core_explosion_dda = true
+# Core: Zero-Alloc Neighbor Update Coalescer
+core_neighbor_coalescer = true
+# Core: PotentialCalculator SIMD Evaluator
+core_potential_simd = true
+# Core: Adaptive MSPT Governor (Opt-In, Default OFF)
+core_adaptive_mspt_governor = false
+
+[hbm]
+# HBM: Rust Chunk Radiation Engine (Official Hook)
+hbm_radiation_rust = true
+# HBM: Rust Nuke MK5 Fibonacci Raymarch (Official Hook)
+hbm_nuke_mk5_rust = true
+# HBM: Rust ExplosionVNT Batch Raymarch (Official Hook)
+hbm_explosion_vnt_rust = true
+# HBM/GolemCore: Zero-Alloc networkPackNT, GolemSync & SavedData
+hbm_idle_sync_and_pack = true
+# HBM: EntityEffectHandler, HazardSystem & Pollution
+hbm_entity_and_hazard = true
+# HBM: Power/Fluid/Pneumatic Cache & Rust u128 Solver
+hbm_networks_rust = true
+# HBM: RBMK Rust Flux/Heat & Heavy Machine Idle Guards
+hbm_rbmk_and_machines = true
+
+[ntmspace]
+# NTM Space: Rust 3D AtmosphereBlob & 0-Alloc getAtmosphere
+ntmspace_atmosphere_rust = true
+# NTM Space: Breathing Corrosion & NeutronActivation Cache
+ntmspace_breathing_and_neutron = true
+# NTM Space: Dyson, SatelliteSky, Station & DustStorm Idle
+ntmspace_orbital_and_machines = true
+
+[industrial]
+# PipesNPhysics: Rust Active-Set/CG/LU Linear Solver
+compat_pipesnphysics_rust = true
+# NuclearRadiation: Tracked Entities, Source Filter & Rust 3D DDA
+compat_nuclear_radiation_rust = true
+# AdPother, AdChimneys & Smog: O(1) Tick Gate & Rust 2D Stencil
+compat_adpother_and_smog = true
+# Flowing Fluids: Persistent Rust Section Cache & Slope BFS
+compat_flowing_fluids = true
+# Create & CreateOxidized: Rust OBB-Voxel SIMD, AirCurrent & Chute
+compat_create = true
+# Sable & SablePlayerRagdoll: Fast SubLevel Guard & Physics Idle
+compat_sable = true
+# HydraKernel: Chunk Node Guard & Cached CreateFluid Check
+compat_hydrakernel = true
+# Saro's Slopes: Section Slope Flag Fast-Reject
+compat_sarosslopes = true
+# Cable Facades: Weak SavedData & Occupied-Chunk Index
+compat_cable_facades = true
+# Mekanism: Acceptor Pool, Rust HeatNetwork & Idle Tile
+compat_mekanism = true
+# Modern Industrialization: Pipe Cache & Recipe Cache
+compat_modern_industrialization = true
+# Ad Astra: Dirty-AABB, Rust FloodFill3D & 1.0g Skip
+compat_ad_astra = true
+# XNet: Channel Scratch Pool & countItems Fast-Path
+compat_xnet = true
+# NuclearCraft: HeatExchanger Zero-Stream Proposals
+compat_nuclearcraft = true
+
+[mobs]
+# Fungal Infection Spore: Spatial Index & Config Cache
+compat_spore = true
+# Born in Chaos: O(1) EntityType Animation Dispatch
+compat_born_in_chaos = true
+# Burnt Basic: Weather Cache & Fire Protection Index
+compat_burnt = true
+# Serene Seasons: Cached Chunk Snow/Ice Palette Skip
+compat_serene_seasons = true
+# Regrowth: O(1) EntityType Action Fast-Reject
+compat_regrowth = true
+# BioForge: Clean-Entity Bitset Fast-Path
+compat_bioforge = true
+# VillagerGuardGunners: Active Gate & Staggered Tick
+compat_villager_guard_gunners = true
+# Zombie Awareness: Scent Spatial List & Path Budget
+compat_zombie_awareness = true
+# Rats (8.3.0 & 9.0.0): LivingUpdate Gate & Harvest Backoff
+compat_rats = true
+# FastLeafDecay & TreeHarvester: Shared Section Leaves Fast-Skip
+compat_leaf_events = true
+# Misc Idle Guards: Mowzie's Mobs, DivineRPG & Ragdoll Reactions
+compat_misc_idle_guards = true
+

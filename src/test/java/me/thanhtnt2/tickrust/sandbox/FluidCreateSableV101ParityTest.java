@@ -641,10 +641,12 @@ final class FluidCreateSableV101ParityTest {
         FFFluidCaches.clearAll();
 
         RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS, false);
-        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE, false);
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_CREATE, false);
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_SABLE, false);
         RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_PIPESNPHYSICS_RUST, false);
         assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS));
-        assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE));
+        assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE));
+        assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE));
         assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_PIPESNPHYSICS_RUST));
 
         RuntimeFlags.setNativeEnabled(false);

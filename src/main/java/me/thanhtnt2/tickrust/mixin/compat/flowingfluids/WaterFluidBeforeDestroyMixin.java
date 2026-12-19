@@ -4,6 +4,8 @@ import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.WaterFluid;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
@@ -25,11 +27,17 @@ public abstract class WaterFluidBeforeDestroyMixin {
             BlockState state,
             CallbackInfo ci
     ) {
-        if (RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS)
-                && state != null
-                && state.liquid()
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS) || state == null) {
+            return;
+        }
+        Block block = state.getBlock();
+        if (block == Blocks.WATER || block == Blocks.LAVA) {
+            ci.cancel();
+            return;
+        }
+        if (state.liquid()
                 && !state.hasBlockEntity()
-                && state.getBlock().getLootTable() == BuiltInLootTables.EMPTY) {
+                && block.getLootTable() == BuiltInLootTables.EMPTY) {
             ci.cancel();
         }
     }

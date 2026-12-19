@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-18T01:00:43.301Z" hostname="DESKTOP-HR0UAJU" time="0.02">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:29:30.014Z" hostname="DESKTOP-HR0UAJU" time="0.014">
   <properties/>
-  <testcase name="floodFill3DMode1PerFaceSolidityMaskMatchesJavaExactly()" classname="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" time="0.002"/>
-  <testcase name="floodFill3DMode0SealedAndBreachedMatchesJavaExactly()" classname="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" time="0.018"/>
+  <testcase name="floodFill3DMode1PerFaceSolidityMaskMatchesJavaExactly()" classname="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" time="0.0"/>
+  <testcase name="floodFill3DMode0SealedAndBreachedMatchesJavaExactly()" classname="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" time="0.013"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

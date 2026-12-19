@@ -26,7 +26,7 @@ public abstract class SubLevelEntityCollisionMixin {
             LevelReusedVectors reused,
             CallbackInfoReturnable<SubLevelEntityCollision.CollisionInfo> cir
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE) || entity == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || entity == null) {
             return;
         }
         if (entity.isSpectator()

@@ -67,7 +67,7 @@ public abstract class RapierPhysicsPipelineMixin {
 
     @Inject(method = "prePhysicsTicks()V", at = @At("HEAD"), cancellable = true)
     private void tickrust$skipIdlePrePhysicsTicks(CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE) || this.scene == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || this.scene == null) {
             return;
         }
         if (this.activeSubLevels.isEmpty()
@@ -80,7 +80,7 @@ public abstract class RapierPhysicsPipelineMixin {
 
     @Inject(method = "physicsTick(D)V", at = @At("HEAD"), cancellable = true)
     private void tickrust$skipIdlePhysicsTick(double delta, CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE) || this.scene == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || this.scene == null) {
             return;
         }
         if (this.activeSubLevels.isEmpty()
@@ -106,7 +106,7 @@ public abstract class RapierPhysicsPipelineMixin {
             BlockState newState,
             CallbackInfo ci
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE)) {
             return;
         }
         if (SableIdleCaches.isIdenticalLiquidCollider(oldState, newState)) {

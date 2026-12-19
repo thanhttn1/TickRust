@@ -2,7 +2,8 @@ package me.thanhtnt2.tickrust.mixin.core;
 
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
-import net.minecraft.server.level.ChunkMap;
+import me.thanhtnt2.tickrust.core.CoreTrackerDiffEngine;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Final;
@@ -47,18 +48,21 @@ public abstract class ChunkMapTrackerMixin {
             this.tickrust$lastPlayerCount = 0;
             return;
         }
-        long now = this.entity.level().getGameTime();
+        if (!(this.entity.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        long now = serverLevel.getGameTime();
+        long pHash = CoreTrackerDiffEngine.getPrecomputedPlayerHash(serverLevel, players, pCount);
         if (now - this.tickrust$lastFullTick >= 20L || pCount != this.tickrust$lastPlayerCount) {
-            this.tickrust$recordState(players, pCount, now);
+            this.tickrust$recordState(pHash, pCount, now);
             return;
         }
         long eKey = (((long) (int) Math.floor(this.entity.getX()) >> 2) << 32)
                 ^ (((long) (int) Math.floor(this.entity.getZ()) >> 2) & 0xFFFF_FFFFL);
         if (eKey != this.tickrust$lastEntityBlockKey) {
-            this.tickrust$recordState(players, pCount, now);
+            this.tickrust$recordState(pHash, pCount, now);
             return;
         }
-        long pHash = tickrust$computePlayerHash(players, pCount);
         if (pHash != this.tickrust$lastPlayerPosHash) {
             this.tickrust$lastPlayerPosHash = pHash;
             this.tickrust$lastFullTick = now;
@@ -71,7 +75,7 @@ public abstract class ChunkMapTrackerMixin {
         double ez = this.entity.getZ();
         for (int i = 0; i < pCount; i++) {
             ServerPlayer sp = players.get(i);
-            if (sp.isRemoved() || sp.level() != this.entity.level()) {
+            if (sp.isRemoved() || sp.level() != serverLevel) {
                 this.tickrust$lastFullTick = now;
                 return;
             }
@@ -87,23 +91,11 @@ public abstract class ChunkMapTrackerMixin {
     }
 
     @Unique
-    private void tickrust$recordState(List<ServerPlayer> players, int pCount, long now) {
+    private void tickrust$recordState(long pHash, int pCount, long now) {
         this.tickrust$lastEntityBlockKey = (((long) (int) Math.floor(this.entity.getX()) >> 2) << 32)
                 ^ (((long) (int) Math.floor(this.entity.getZ()) >> 2) & 0xFFFF_FFFFL);
         this.tickrust$lastPlayerCount = pCount;
-        this.tickrust$lastPlayerPosHash = tickrust$computePlayerHash(players, pCount);
+        this.tickrust$lastPlayerPosHash = pHash;
         this.tickrust$lastFullTick = now;
-    }
-
-    @Unique
-    private static long tickrust$computePlayerHash(List<ServerPlayer> players, int pCount) {
-        long h = 0x9E37_79B9_7F4A_7C15L;
-        for (int i = 0; i < pCount; i++) {
-            ServerPlayer sp = players.get(i);
-            long px = ((long) (int) Math.floor(sp.getX())) >> 2;
-            long pz = ((long) (int) Math.floor(sp.getZ())) >> 2;
-            h = (h * 31L) ^ (px * 0x517C_C1B7_2722_0A95L) ^ pz ^ sp.getId();
-        }
-        return h;
     }
 }

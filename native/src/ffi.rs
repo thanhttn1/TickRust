@@ -11,6 +11,42 @@ pub const ERR_INVALID_HANDLE: i32 = -3;
 pub const ERR_OUTPUT_CAPACITY: i32 = -4;
 pub const ERR_PANIC_CAUGHT: i32 = -5;
 pub const ERR_CONVERGENCE_OR_SOLVER: i32 = -6;
+pub const STATUS_FALLBACK_JAVA: i32 = -10;
+pub const STATUS_NEED_SECTION: i32 = -11;
+
+// bit63=0 => low32 sign-extended status; bit63=1 => [cx:22@34..55 | cz:22@12..33 | sy:12@0..11]
+#[inline]
+pub const fn pack_status(code: i32) -> i64 {
+    (code as u32) as i64
+}
+
+#[inline]
+pub const fn pack_need_section(cx: i32, sy: i32, cz: i32) -> i64 {
+    if cx < -2_097_152
+        || cx > 2_097_151
+        || cz < -2_097_152
+        || cz > 2_097_151
+        || sy < -2_048
+        || sy > 2_047
+    {
+        return pack_status(STATUS_FALLBACK_JAVA);
+    }
+    ((1u64 << 63)
+        | (((cx as u64) & 0x3F_FFFF) << 34)
+        | (((cz as u64) & 0x3F_FFFF) << 12)
+        | ((sy as u64) & 0xFFF)) as i64
+}
+
+#[inline]
+pub const fn unpack_need_section(packed: i64) -> Option<(i32, i32, i32)> {
+    if packed >= 0 {
+        return None;
+    }
+    let cx = ((packed << 8) >> 42) as i32;
+    let cz = ((packed << 30) >> 42) as i32;
+    let sy = ((packed << 52) >> 52) as i32;
+    Some((cx, sy, cz))
+}
 
 pub const CPU_FEATURE_SSE42: i32 = 1 << 0;
 pub const CPU_FEATURE_AVX2: i32 = 1 << 1;
@@ -201,5 +237,30 @@ mod tests {
         assert_eq!(read_i64_le(&buf, 8), i64::MAX - 7);
         assert_eq!(read_f32_le(&buf, 16), 3.25);
         assert_eq!(read_f64_le(&buf, 24), -123.456789);
+    }
+
+    #[test]
+    fn packed_section_and_status_roundtrip() {
+        for code in [0, 1, 2, 3, -1, -3, -5, -10, i32::MIN, i32::MAX] {
+            let p = pack_status(code);
+            assert!(p >= 0, "status {code} must have bit63=0");
+            assert_eq!(unpack_need_section(p), None);
+            assert_eq!(p as i32, code);
+        }
+        let cases = [
+            (0, 0, 0),
+            (1, -4, -1),
+            (-1, -1, -1),
+            (-2_097_152, -2_048, -2_097_152),
+            (2_097_151, 2_047, 2_097_151),
+            (-1875000, -4, 1875000),
+        ];
+        for &(cx, sy, cz) in &cases {
+            let p = pack_need_section(cx, sy, cz);
+            assert!(p < 0, "need_section ({cx},{sy},{cz}) must have bit63=1");
+            assert_eq!(unpack_need_section(p), Some((cx, sy, cz)));
+        }
+        assert_eq!(pack_need_section(2_097_152, 0, 0), pack_status(STATUS_FALLBACK_JAVA));
+        assert_eq!(pack_need_section(0, 2_048, 0), pack_status(STATUS_FALLBACK_JAVA));
     }
 }

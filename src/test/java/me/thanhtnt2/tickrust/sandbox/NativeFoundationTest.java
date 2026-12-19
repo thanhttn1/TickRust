@@ -3,6 +3,7 @@ package me.thanhtnt2.tickrust.sandbox;
 import me.thanhtnt2.tickrust.api.NativeStatus;
 import me.thanhtnt2.tickrust.client.TickRustConfigScreenRouter;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
+import me.thanhtnt2.tickrust.config.TickRustLogLevel;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import me.thanhtnt2.tickrust.config.TickRustStartupConfig;
 import me.thanhtnt2.tickrust.nativebridge.DirectBufferPool;
@@ -87,14 +88,19 @@ class NativeFoundationTest {
         Path startupPath = tempDir.resolve("tickrust-startup.toml");
         TickRustStartupConfig startup = TickRustStartupConfig.forPath(startupPath);
         assertTrue(startup.isMasterEnabled());
+        assertEquals(TickRustLogLevel.NORMAL, startup.getLogLevel());
         assertTrue(startup.isModuleMixinEnabled(TickRustModuleId.HBM_IDLE_SYNC_AND_PACK));
+        assertFalse(startup.isModuleMixinEnabled(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR));
 
         startup.setModuleMixinEnabled(TickRustModuleId.HBM_IDLE_SYNC_AND_PACK, false);
+        startup.setLogLevel(TickRustLogLevel.DEBUG);
         startup.save();
 
         TickRustStartupConfig reloaded = TickRustStartupConfig.forPath(startupPath);
         assertFalse(reloaded.isModuleMixinEnabled(TickRustModuleId.HBM_IDLE_SYNC_AND_PACK));
         assertTrue(reloaded.isModuleMixinEnabled(TickRustModuleId.CORE_ASTAR_PATHFINDING));
+        assertFalse(reloaded.isModuleMixinEnabled(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR));
+        assertEquals(TickRustLogLevel.DEBUG, reloaded.getLogLevel());
 
         AtomicInteger disableCount = new AtomicInteger();
         RuntimeFlags.registerDisableCallback(TickRustModuleId.HBM_RADIATION_RUST, disableCount::incrementAndGet);
@@ -103,6 +109,13 @@ class NativeFoundationTest {
         assertEquals(1, disableCount.get());
         RuntimeFlags.setModuleEnabled(TickRustModuleId.HBM_RADIATION_RUST, false);
         assertEquals(1, disableCount.get());
+
+        RuntimeFlags.setNativeEnabled(false);
+        assertTrue(NativeBridgeLoader.isLibraryLoaded());
+        assertFalse(NativeBridgeLoader.isNativeActive());
+        assertEquals(NativeStatus.FALLBACK_DISABLED_BY_CONFIG, NativeBridgeLoader.status());
+        RuntimeFlags.setNativeEnabled(true);
+        assertTrue(NativeBridgeLoader.isNativeActive());
     }
 
     @Test

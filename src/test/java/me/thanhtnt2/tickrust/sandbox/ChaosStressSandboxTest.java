@@ -346,17 +346,24 @@ final class ChaosStressSandboxTest {
     }
 
     @Test
-    void trueDisableProofAll39ModulesAndNativeFallback(@TempDir Path tempDir) throws Exception {
+    void trueDisableProofAll45ModulesAndNativeFallback(@TempDir Path tempDir) throws Exception {
+        assertEquals(45, TickRustModuleId.ALL.length);
+        assertFalse(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.defaultEnabled());
+        assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR));
+        assertFalse(RuntimeFlags.isGovernorEnabled());
+
         AtomicInteger callbackCount = new AtomicInteger();
         for (TickRustModuleId id : TickRustModuleId.ALL) {
             RuntimeFlags.registerDisableCallback(id, callbackCount::incrementAndGet);
         }
         for (TickRustModuleId id : TickRustModuleId.ALL) {
-            assertTrue(RuntimeFlags.isEnabled(id), "Default must be ON for " + id);
+            assertEquals(id.defaultEnabled(), RuntimeFlags.isEnabled(id), "Default mismatch for " + id);
+            RuntimeFlags.setModuleEnabled(id, true);
+            assertTrue(RuntimeFlags.isEnabled(id), "Live enable failed for " + id);
             RuntimeFlags.setModuleEnabled(id, false);
             assertFalse(RuntimeFlags.isEnabled(id), "Live disable failed for " + id);
-            RuntimeFlags.setModuleEnabled(id, true);
-            assertTrue(RuntimeFlags.isEnabled(id), "Live re-enable failed for " + id);
+            RuntimeFlags.setModuleEnabled(id, id.defaultEnabled());
+            assertEquals(id.defaultEnabled(), RuntimeFlags.isEnabled(id), "Restore default failed for " + id);
         }
         assertTrue(callbackCount.get() >= TickRustModuleId.ALL.length,
                 "Every module disable callback must have fired");
@@ -364,6 +371,7 @@ final class ChaosStressSandboxTest {
         RuntimeFlags.setNativeEnabled(false);
         assertEquals(NativeStatus.FALLBACK_DISABLED_BY_CONFIG, NativeBridgeLoader.status());
         assertFalse(NativeBridgeLoader.isNativeActive());
+        assertTrue(NativeBridgeLoader.isLibraryLoaded());
 
         float[] smogFallback = SmogStencilBridge.step2D(
                 new int[]{0, 1}, new int[]{0, 0}, new float[]{50f, 0f}, new float[]{0f, 0f}, 0.2f, 0f, 0f, 0f);
@@ -391,9 +399,10 @@ final class ChaosStressSandboxTest {
                 "RatsRebornHarvestMixin must skip cleanly on ind/ntm (rats@8.3.0)");
 
         cfg.setMasterEnabled(false);
+        Set<String> sampleMods = Set.of("hbm", "ntmspace", "create", "sable", "mekanism", "rats",
+                "hydrakernel", "sarosslopes", "cable_facades", "adchimneys", "fastleafdecay", "treeharvester");
         for (String mixin : TickRustMixinPlugin.registeredMixins()) {
-            assertFalse(TickRustMixinPlugin.evaluateRuleForTest(
-                    mixin, cfg, Set.of("hbm", "ntmspace", "create", "mekanism", "rats"), Set.of()),
+            assertFalse(TickRustMixinPlugin.evaluateRuleForTest(mixin, cfg, sampleMods, Set.of()),
                     "master_enabled=false must block mixin " + mixin);
         }
     }

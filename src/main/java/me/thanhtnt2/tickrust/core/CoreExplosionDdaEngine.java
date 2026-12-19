@@ -2,8 +2,8 @@ package me.thanhtnt2.tickrust.core;
 
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
-import me.thanhtnt2.tickrust.nativebridge.DirectBufferPool;
 import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
+import me.thanhtnt2.tickrust.nativebridge.PinnedDirectBuffer;
 import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -20,8 +20,24 @@ import java.util.Optional;
 public final class CoreExplosionDdaEngine {
     public static final int RAY_COUNT = 1352;
     private static final int MAX_DIM = 48;
+    private static final int HDR_SLOT_EXPLOSION = 4;
+
+    private static final ThreadLocal<PinnedDirectBuffer> IN_BUF =
+            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(512 * 1024));
+    private static final ThreadLocal<PinnedDirectBuffer> OUT_BUF =
+            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(512 * 1024));
+
+    static {
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.CORE_EXPLOSION_DDA, CoreExplosionDdaEngine::releaseBuffers);
+        RuntimeFlags.registerNativeDisableCallback(CoreExplosionDdaEngine::releaseBuffers);
+    }
 
     private CoreExplosionDdaEngine() {
+    }
+
+    public static void releaseBuffers() {
+        IN_BUF.get().release();
+        OUT_BUF.get().release();
     }
 
     public static boolean tryCollectDestroyedBlocks(
@@ -65,68 +81,78 @@ public final class CoreExplosionDdaEngine {
             return false;
         }
 
+        boolean telemetry = RuntimeFlags.isTelemetryEnabled();
+        long t0 = telemetry ? System.nanoTime() : 0L;
+
         int total = sx * sy * sz;
         int resOff = 48 + RAY_COUNT * 4;
         int inBytes = resOff + total * 4;
         int outBytes = total * 4;
 
-        try (DirectBufferPool.Lease inLease = DirectBufferPool.acquire(inBytes);
-             DirectBufferPool.Lease outLease = DirectBufferPool.acquire(outBytes)) {
-            ByteBuffer in = inLease.buffer();
-            ByteBuffer out = outLease.buffer();
+        ByteBuffer in = IN_BUF.get().ensureCapacity(inBytes);
+        ByteBuffer out = OUT_BUF.get().ensureCapacity(outBytes);
 
-            in.putDouble(0, originX);
-            in.putDouble(8, originY);
-            in.putDouble(16, originZ);
-            in.putInt(24, minX);
-            in.putInt(28, minY);
-            in.putInt(32, minZ);
-            in.putInt(36, sx);
-            in.putInt(40, sy);
-            in.putInt(44, sz);
+        in.putDouble(0, originX);
+        in.putDouble(8, originY);
+        in.putDouble(16, originZ);
+        in.putInt(24, minX);
+        in.putInt(28, minY);
+        in.putInt(32, minZ);
+        in.putInt(36, sx);
+        in.putInt(40, sy);
+        in.putInt(44, sz);
 
-            RandomSource rng = level.random;
-            for (int i = 0; i < RAY_COUNT; i++) {
-                in.putFloat(48 + i * 4, radius * (0.7f + rng.nextFloat() * 0.6f));
-            }
+        RandomSource rng = level.random;
+        for (int i = 0; i < RAY_COUNT; i++) {
+            in.putFloat(48 + i * 4, radius * (0.7f + rng.nextFloat() * 0.6f));
+        }
 
-            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-            int strideY = sx * sz;
-            for (int ly = 0; ly < sy; ly++) {
-                int wy = minY + ly;
-                int yBase = resOff + ly * strideY * 4;
-                for (int lz = 0; lz < sz; lz++) {
-                    int wz = minZ + lz;
-                    int zBase = yBase + lz * sx * 4;
-                    for (int lx = 0; lx < sx; lx++) {
-                        int wx = minX + lx;
-                        cursor.set(wx, wy, wz);
-                        BlockState bs = level.getBlockState(cursor);
-                        FluidState fs = bs.getFluidState();
-                        if (bs.isAir() && fs.isEmpty()) {
-                            in.putFloat(zBase + lx * 4, -1.0f);
-                        } else {
-                            Optional<Float> res = calculator.getBlockExplosionResistance(explosion, level, cursor, bs, fs);
-                            float att = res.map(r -> (r + 0.3f) * 0.3f).orElse(-1.0f);
-                            in.putFloat(zBase + lx * 4, att);
-                        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        int strideY = sx * sz;
+        for (int ly = 0; ly < sy; ly++) {
+            int wy = minY + ly;
+            int yBase = resOff + ly * strideY * 4;
+            for (int lz = 0; lz < sz; lz++) {
+                int wz = minZ + lz;
+                int zBase = yBase + lz * sx * 4;
+                for (int lx = 0; lx < sx; lx++) {
+                    int wx = minX + lx;
+                    cursor.set(wx, wy, wz);
+                    BlockState bs = level.getBlockState(cursor);
+                    FluidState fs = bs.getFluidState();
+                    if (bs.isAir() && fs.isEmpty()) {
+                        in.putFloat(zBase + lx * 4, -1.0f);
+                    } else {
+                        Optional<Float> res = calculator.getBlockExplosionResistance(explosion, level, cursor, bs, fs);
+                        float att = res.isPresent() ? (res.get() + 0.3f) * 0.3f : -1.0f;
+                        in.putFloat(zBase + lx * 4, att);
                     }
                 }
             }
-
-            int destroyed = TickRustNative.nativeCoreExplosionDda(in, inBytes, out, outBytes);
-            if (destroyed < 0) {
-                return false;
-            }
-            for (int i = 0; i < destroyed; i++) {
-                int packed = out.getInt(i * 4);
-                int lx = packed & 0xFF;
-                int ly = (packed >>> 8) & 0xFF;
-                int lz = (packed >>> 16) & 0xFF;
-                outToBlow.add(new BlockPos(minX + lx, minY + ly, minZ + lz));
-            }
-            return true;
         }
+
+        int destroyed = TickRustNative.nativeCoreExplosionDda(in, inBytes, out, outBytes);
+        if (telemetry) {
+            CoreBlockEntityClusterEngine.recordModuleCall(
+                    TickRustModuleId.CORE_EXPLOSION_DDA,
+                    destroyed >= 0,
+                    destroyed < 0,
+                    false,
+                    System.nanoTime() - t0,
+                    HDR_SLOT_EXPLOSION
+            );
+        }
+        if (destroyed < 0) {
+            return false;
+        }
+        for (int i = 0; i < destroyed; i++) {
+            int packed = out.getInt(i * 4);
+            int lx = packed & 0xFF;
+            int ly = (packed >>> 8) & 0xFF;
+            int lz = (packed >>> 16) & 0xFF;
+            outToBlow.add(new BlockPos(minX + lx, minY + ly, minZ + lz));
+        }
+        return true;
     }
 
     public static int marchRaysJava(

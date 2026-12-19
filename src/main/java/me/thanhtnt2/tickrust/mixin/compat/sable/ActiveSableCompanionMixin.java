@@ -26,7 +26,7 @@ public abstract class ActiveSableCompanionMixin {
             BoundingBox3dc box,
             CallbackInfoReturnable<Iterable<SubLevel>> cir
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE)) {
             return;
         }
         if (SableIdleCaches.hasNoSubLevels(level)) {

@@ -17,7 +17,7 @@ public final class CreateOxidizedCache {
     private static volatile Property<?> waxedProp;
 
     static {
-        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_CREATE_AND_SABLE, CreateOxidizedCache::clearAll);
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_CREATE, CreateOxidizedCache::clearAll);
     }
 
     private CreateOxidizedCache() {

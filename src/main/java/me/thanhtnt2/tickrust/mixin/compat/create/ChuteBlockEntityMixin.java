@@ -20,7 +20,7 @@ public abstract class ChuteBlockEntityMixin {
 
     @Inject(method = "findEntities(F)V", at = @At("HEAD"), cancellable = true)
     private void tickrust$skipOccupiedOrDisabledChuteSearch(float itemMotion, CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE)) {
             return;
         }
         if (!this.canPickUpItems || (this.item != null && !this.item.isEmpty())) {

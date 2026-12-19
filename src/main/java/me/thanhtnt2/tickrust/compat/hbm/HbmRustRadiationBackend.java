@@ -68,13 +68,17 @@ public final class HbmRustRadiationBackend implements RadiationBackend {
             RadiationSystemNT.BACKEND.remove(this);
             registered = false;
         }
+        boolean nativeLoaded = NativeBridgeLoader.isLibraryLoaded();
         for (Map.Entry<ServerLevel, WorldSlot> entry : worlds.entrySet()) {
             ServerLevel level = entry.getKey();
             WorldSlot slot = entry.getValue();
             if (slot != null && slot.handle > 0) {
-                flushToVanilla(level, slot.handle);
-                if (NativeBridgeLoader.status() == me.thanhtnt2.tickrust.api.NativeStatus.ACTIVE) {
-                    TickRustNative.nativeArenaFree(slot.handle);
+                if (nativeLoaded) {
+                    flushToVanilla(level, slot.handle);
+                    try {
+                        TickRustNative.nativeArenaFree(slot.handle);
+                    } catch (Throwable ignored) {
+                    }
                 }
                 slot.handle = 0L;
             }
@@ -84,7 +88,7 @@ public final class HbmRustRadiationBackend implements RadiationBackend {
     }
 
     private void flushToVanilla(ServerLevel level, long handle) {
-        if (level == null || !NativeBridgeLoader.isNativeActive()) {
+        if (level == null || !NativeBridgeLoader.isLibraryLoaded()) {
             return;
         }
         int outBytes = 4096 * 24;
@@ -254,8 +258,11 @@ public final class HbmRustRadiationBackend implements RadiationBackend {
             synchronized (worlds) {
                 slot = worlds.remove(level);
             }
-            if (slot != null && slot.handle > 0 && NativeBridgeLoader.isNativeActive()) {
-                TickRustNative.nativeArenaFree(slot.handle);
+            if (slot != null && slot.handle > 0 && NativeBridgeLoader.isLibraryLoaded()) {
+                try {
+                    TickRustNative.nativeArenaFree(slot.handle);
+                } catch (Throwable ignored) {
+                }
                 slot.handle = 0L;
             }
         }

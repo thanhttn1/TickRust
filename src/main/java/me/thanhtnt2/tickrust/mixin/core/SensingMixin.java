@@ -10,6 +10,7 @@ import net.minecraft.world.entity.ai.sensing.Sensing;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -28,32 +29,45 @@ public abstract class SensingMixin {
     @Final
     private IntSet unseen;
 
+    @Unique
+    private boolean tickrust$skipStore;
+
     @Inject(method = "hasLineOfSight", at = @At("HEAD"), cancellable = true)
     private void tickrust$lookupSymmetricLos(Entity target, CallbackInfoReturnable<Boolean> cir) {
+        this.tickrust$skipStore = false;
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_SYMMETRIC_LOS)) {
+            this.tickrust$skipStore = true;
             return;
         }
         int tid = target.getId();
         if (this.seen.contains(tid)) {
+            this.tickrust$skipStore = true;
             cir.setReturnValue(true);
             return;
         }
         if (this.unseen.contains(tid)) {
+            this.tickrust$skipStore = true;
             cir.setReturnValue(false);
             return;
         }
         byte cached = CoreSymmetricLosCache.lookup(this.mob, target);
         if (cached == 1) {
             this.seen.add(tid);
+            this.tickrust$skipStore = true;
             cir.setReturnValue(true);
         } else if (cached == 2) {
             this.unseen.add(tid);
+            this.tickrust$skipStore = true;
             cir.setReturnValue(false);
         }
     }
 
     @Inject(method = "hasLineOfSight", at = @At("RETURN"))
     private void tickrust$storeSymmetricLos(Entity target, CallbackInfoReturnable<Boolean> cir) {
+        if (this.tickrust$skipStore) {
+            this.tickrust$skipStore = false;
+            return;
+        }
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_SYMMETRIC_LOS)) {
             return;
         }

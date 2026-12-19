@@ -28,7 +28,7 @@ public abstract class ContinuousObbColliderMixin {
             boolean checkSurface,
             CallbackInfoReturnable<ContinuousOBBCollider.CollisionResponse> cir
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE)) {
             return;
         }
         ContinuousOBBCollider.CollisionResponse resp = CreateObbBridge.tryCollideManyRust(

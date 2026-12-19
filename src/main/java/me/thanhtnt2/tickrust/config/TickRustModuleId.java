@@ -1,50 +1,61 @@
 package me.thanhtnt2.tickrust.config;
 
+import java.lang.reflect.Method;
+import java.util.Locale;
+import java.util.function.Predicate;
+
 public enum TickRustModuleId {
-    CORE_ASTAR_PATHFINDING("core_astar_pathfinding", "core", "Core: Rust Flat-Grid A* Pathfinding", true, true),
-    CORE_ENTITY_SPATIAL_PUSH("core_entity_spatial_push", "core", "Core: Rust Entity Spatial Hash & Push/Sensor", true, true),
-    CORE_SYMMETRIC_LOS("core_symmetric_los", "core", "Core: Symmetric Line-of-Sight Cache", true, true),
-    CORE_TRACKER_DIFF("core_tracker_diff", "core", "Core: Rust SIMD Entity Tracker Visibility Diff", true, true),
+    CORE_ASTAR_PATHFINDING("core_astar_pathfinding", "core", "Core: Persistent Voxel Grid & Rust A* Pathfinding", true, true),
+    CORE_ENTITY_SPATIAL_PUSH("core_entity_spatial_push", "core", "Core: Rust Intrusive Spatial Hash Push", true, true),
+    CORE_ITEM_XP_MERGE("core_item_xp_merge", "core", "Core: Rust Batch Item & XP Spatial Merge", true, true),
+    CORE_SYMMETRIC_LOS("core_symmetric_los", "core", "Core: Voxel 3D-DDA Line-of-Sight & Symmetric Cache", true, true),
+    CORE_TRACKER_DIFF("core_tracker_diff", "core", "Core: Tracker Hash & ServerEntity Coalescing", true, true),
     CORE_CHUNK_CLUSTER_BE("core_chunk_cluster_be", "core", "Core: Chunk-Clustered BE Ordering & Telemetry", true, true),
     CORE_EXPLOSION_DDA("core_explosion_dda", "core", "Core: Rust 3D-DDA Explosion Raymarcher", true, true),
     CORE_NEIGHBOR_COALESCER("core_neighbor_coalescer", "core", "Core: Zero-Alloc Neighbor Update Coalescer", true, true),
     CORE_POTENTIAL_SIMD("core_potential_simd", "core", "Core: PotentialCalculator SIMD Evaluator", true, true),
+    CORE_ADAPTIVE_MSPT_GOVERNOR("core_adaptive_mspt_governor", "core", "Core: Adaptive MSPT Governor (Opt-In, Default OFF)", false, true),
 
-    HBM_RADIATION_RUST("hbm_radiation_rust", "hbm", "HBM: Rust Chunk Radiation Engine (Official Hook)", true, false),
-    HBM_NUKE_MK5_RUST("hbm_nuke_mk5_rust", "hbm", "HBM: Rust Nuke MK5 Fibonacci Raymarch (Official Hook)", true, false),
-    HBM_EXPLOSION_VNT_RUST("hbm_explosion_vnt_rust", "hbm", "HBM: Rust ExplosionVNT Batch Raymarch (Official Hook)", true, false),
-    HBM_IDLE_SYNC_AND_PACK("hbm_idle_sync_and_pack", "hbm", "HBM/GolemCore: Zero-Alloc networkPackNT & GolemSync", true, true),
-    HBM_ENTITY_AND_HAZARD("hbm_entity_and_hazard", "hbm", "HBM: EntityEffectHandler, HazardSystem & Pollution", true, true),
-    HBM_NETWORKS_RUST("hbm_networks_rust", "hbm", "HBM: Power/Fluid/Pneumatic Cache & Rust u128 Solver", true, true),
-    HBM_RBMK_AND_MACHINES("hbm_rbmk_and_machines", "hbm", "HBM: RBMK Rust Flux/Heat & Heavy Machine Idle Guards", true, true),
+    HBM_RADIATION_RUST("hbm_radiation_rust", "hbm", "HBM: Rust Chunk Radiation Engine (Official Hook)", true, false, "hbm"),
+    HBM_NUKE_MK5_RUST("hbm_nuke_mk5_rust", "hbm", "HBM: Rust Nuke MK5 Fibonacci Raymarch (Official Hook)", true, false, "hbm"),
+    HBM_EXPLOSION_VNT_RUST("hbm_explosion_vnt_rust", "hbm", "HBM: Rust ExplosionVNT Batch Raymarch (Official Hook)", true, false, "hbm"),
+    HBM_IDLE_SYNC_AND_PACK("hbm_idle_sync_and_pack", "hbm", "HBM/GolemCore: Zero-Alloc networkPackNT, GolemSync & SavedData", true, true, "hbm", "golemcore"),
+    HBM_ENTITY_AND_HAZARD("hbm_entity_and_hazard", "hbm", "HBM: EntityEffectHandler, HazardSystem & Pollution", true, true, "hbm"),
+    HBM_NETWORKS_RUST("hbm_networks_rust", "hbm", "HBM: Power/Fluid/Pneumatic Cache & Rust u128 Solver", true, true, "hbm"),
+    HBM_RBMK_AND_MACHINES("hbm_rbmk_and_machines", "hbm", "HBM: RBMK Rust Flux/Heat & Heavy Machine Idle Guards", true, true, "hbm"),
 
-    NTMSPACE_ATMOSPHERE_RUST("ntmspace_atmosphere_rust", "ntmspace", "NTM Space: Rust 3D AtmosphereBlob & 0-Alloc getAtmosphere", true, true),
-    NTMSPACE_BREATHING_AND_NEUTRON("ntmspace_breathing_and_neutron", "ntmspace", "NTM Space: Breathing Corrosion & NeutronActivation Cache", true, true),
-    NTMSPACE_ORBITAL_AND_MACHINES("ntmspace_orbital_and_machines", "ntmspace", "NTM Space: Dyson, SatelliteSky, Station & DustStorm Idle", true, true),
+    NTMSPACE_ATMOSPHERE_RUST("ntmspace_atmosphere_rust", "ntmspace", "NTM Space: Rust 3D AtmosphereBlob & 0-Alloc getAtmosphere", true, true, "ntmspace"),
+    NTMSPACE_BREATHING_AND_NEUTRON("ntmspace_breathing_and_neutron", "ntmspace", "NTM Space: Breathing Corrosion & NeutronActivation Cache", true, true, "ntmspace"),
+    NTMSPACE_ORBITAL_AND_MACHINES("ntmspace_orbital_and_machines", "ntmspace", "NTM Space: Dyson, SatelliteSky, Station & DustStorm Idle", true, true, "ntmspace"),
 
-    COMPAT_PIPESNPHYSICS_RUST("compat_pipesnphysics_rust", "industrial", "PipesNPhysics: Rust Active-Set/CG/LU Linear Solver", true, true),
-    COMPAT_NUCLEAR_RADIATION_RUST("compat_nuclear_radiation_rust", "industrial", "NuclearRadiation: Tracked Entities & Rust 3D DDA", true, true),
-    COMPAT_ADPOTHER_AND_SMOG("compat_adpother_and_smog", "industrial", "AdPother & Smog: O(1) Tick Gate & Rust 2D Stencil", true, true),
-    COMPAT_FLOWING_FLUIDS("compat_flowing_fluids", "industrial", "Flowing Fluids: Scratch Map Pool & Rust Slope BFS", true, true),
-    COMPAT_CREATE_AND_SABLE("compat_create_and_sable", "industrial", "Create & Sable: Rust OBB-Voxel SIMD, AirCurrent & Chute", true, true),
-    COMPAT_MEKANISM("compat_mekanism", "industrial", "Mekanism: Acceptor Pool, Rust HeatNetwork & Idle Tile", true, true),
-    COMPAT_MODERN_INDUSTRIALIZATION("compat_modern_industrialization", "industrial", "Modern Industrialization: Pipe Cache & Recipe Cache", true, true),
-    COMPAT_AD_ASTRA("compat_ad_astra", "industrial", "Ad Astra: Dirty-AABB, Rust FloodFill3D & 1.0g Skip", true, true),
-    COMPAT_XNET("compat_xnet", "industrial", "XNet: Channel Scratch Pool & countItems Fast-Path", true, true),
-    COMPAT_NUCLEARCRAFT("compat_nuclearcraft", "industrial", "NuclearCraft: HeatExchanger Zero-Stream Proposals", true, true),
-    COMPAT_STORAGE_AND_MULTIBLOCKS("compat_storage_and_multiblocks", "industrial", "AE2 / RS2 / MMR / MBD2 / Draconic / Sophisticated", true, true),
+    COMPAT_PIPESNPHYSICS_RUST("compat_pipesnphysics_rust", "industrial", "PipesNPhysics: Rust Active-Set/CG/LU Linear Solver", true, true, "pipesnphysics"),
+    COMPAT_NUCLEAR_RADIATION_RUST("compat_nuclear_radiation_rust", "industrial", "NuclearRadiation: Tracked Entities, Source Filter & Rust 3D DDA", true, true, "nuclear_radiation"),
+    COMPAT_ADPOTHER_AND_SMOG("compat_adpother_and_smog", "industrial", "AdPother, AdChimneys & Smog: O(1) Tick Gate & Rust 2D Stencil", true, true, "adpother", "adchimneys", "smog"),
+    COMPAT_FLOWING_FLUIDS("compat_flowing_fluids", "industrial", "Flowing Fluids: Persistent Rust Section Cache & Slope BFS", true, true, "flowing_fluids"),
+    COMPAT_CREATE("compat_create", "industrial", "Create & CreateOxidized: Rust OBB-Voxel SIMD, AirCurrent & Chute", true, true, "create", "createoxidized", "fluid"),
+    COMPAT_SABLE("compat_sable", "industrial", "Sable & SablePlayerRagdoll: Fast SubLevel Guard & Physics Idle", true, true, "sable", "sable_player_ragdoll"),
+    COMPAT_HYDRAKERNEL("compat_hydrakernel", "industrial", "HydraKernel: Chunk Node Guard & Cached CreateFluid Check", true, true, "hydrakernel"),
+    COMPAT_SAROSSLOPES("compat_sarosslopes", "industrial", "Saro's Slopes: Section Slope Flag Fast-Reject", true, true, "sarosslopes"),
+    COMPAT_CABLE_FACADES("compat_cable_facades", "industrial", "Cable Facades: Weak SavedData & Occupied-Chunk Index", true, true, "cable_facades"),
+    COMPAT_MEKANISM("compat_mekanism", "industrial", "Mekanism: Acceptor Pool, Rust HeatNetwork & Idle Tile", true, true, "mekanism"),
+    COMPAT_MODERN_INDUSTRIALIZATION("compat_modern_industrialization", "industrial", "Modern Industrialization: Pipe Cache & Recipe Cache", true, true, "modern_industrialization"),
+    COMPAT_AD_ASTRA("compat_ad_astra", "industrial", "Ad Astra: Dirty-AABB, Rust FloodFill3D & 1.0g Skip", true, true, "ad_astra"),
+    COMPAT_XNET("compat_xnet", "industrial", "XNet: Channel Scratch Pool & countItems Fast-Path", true, true, "xnet"),
+    COMPAT_NUCLEARCRAFT("compat_nuclearcraft", "industrial", "NuclearCraft: HeatExchanger Zero-Stream Proposals", true, true, "nuclearcraftneohaul"),
 
-    COMPAT_SPORE("compat_spore", "mobs", "Fungal Infection Spore: Spatial Index & Config Cache", true, true),
-    COMPAT_BORN_IN_CHAOS("compat_born_in_chaos", "mobs", "Born in Chaos: O(1) EntityType Animation Dispatch", true, true),
-    COMPAT_BURNT("compat_burnt", "mobs", "Burnt Basic: Weather Cache & Fire Protection Index", true, true),
-    COMPAT_SERENE_SEASONS("compat_serene_seasons", "mobs", "Serene Seasons: Chunk Snow/Ice Palette Skip", true, true),
-    COMPAT_REGROWTH("compat_regrowth", "mobs", "Regrowth: O(1) EntityType Action Fast-Reject", true, true),
-    COMPAT_BIOFORGE("compat_bioforge", "mobs", "BioForge: Clean-Entity Bitset Fast-Path", true, true),
-    COMPAT_VILLAGER_GUARD_GUNNERS("compat_villager_guard_gunners", "mobs", "VillagerGuardGunners: Active Gate & Staggered Tick", true, true),
-    COMPAT_ZOMBIE_AWARENESS("compat_zombie_awareness", "mobs", "Zombie Awareness: Scent Spatial List & Path Budget", true, true),
-    COMPAT_RATS("compat_rats", "mobs", "Rats (8.3.0 & 9.0.0): LivingUpdate Gate & Harvest Backoff", true, true),
-    COMPAT_MISC_IDLE_GUARDS("compat_misc_idle_guards", "mobs", "Misc Idle Guards: Hamsters, Mowzie, DivineRPG, Ragdoll, ImprovedMobs", true, true);
+    COMPAT_SPORE("compat_spore", "mobs", "Fungal Infection Spore: Spatial Index & Config Cache", true, true, "spore"),
+    COMPAT_BORN_IN_CHAOS("compat_born_in_chaos", "mobs", "Born in Chaos: O(1) EntityType Animation Dispatch", true, true, "born_in_chaos_v1"),
+    COMPAT_BURNT("compat_burnt", "mobs", "Burnt Basic: Weather Cache & Fire Protection Index", true, true, "burnt"),
+    COMPAT_SERENE_SEASONS("compat_serene_seasons", "mobs", "Serene Seasons: Cached Chunk Snow/Ice Palette Skip", true, true, "sereneseasons"),
+    COMPAT_REGROWTH("compat_regrowth", "mobs", "Regrowth: O(1) EntityType Action Fast-Reject", true, true, "regrowth"),
+    COMPAT_BIOFORGE("compat_bioforge", "mobs", "BioForge: Clean-Entity Bitset Fast-Path", true, true, "bioforge"),
+    COMPAT_VILLAGER_GUARD_GUNNERS("compat_villager_guard_gunners", "mobs", "VillagerGuardGunners: Active Gate & Staggered Tick", true, true, "villagerguardgunners"),
+    COMPAT_ZOMBIE_AWARENESS("compat_zombie_awareness", "mobs", "Zombie Awareness: Scent Spatial List & Path Budget", true, true, "zombieawareness"),
+    COMPAT_RATS("compat_rats", "mobs", "Rats (8.3.0 & 9.0.0): LivingUpdate Gate & Harvest Backoff", true, true, "rats"),
+    COMPAT_LEAF_EVENTS("compat_leaf_events", "mobs", "FastLeafDecay & TreeHarvester: Shared Section Leaves Fast-Skip", true, true, "fastleafdecay", "treeharvester"),
+    COMPAT_MISC_IDLE_GUARDS("compat_misc_idle_guards", "mobs", "Misc Idle Guards: Mowzie's Mobs, DivineRPG & Ragdoll Reactions", true, true, "mowziesmobs", "divinerpg", "ragdoll_reactions");
 
+    private static final String[] EMPTY_MODS = new String[0];
     public static final TickRustModuleId[] ALL = values();
 
     private final String key;
@@ -52,13 +63,22 @@ public enum TickRustModuleId {
     private final String displayName;
     private final boolean defaultEnabled;
     private final boolean hasMixin;
+    private final String[] requiredModIds;
 
-    TickRustModuleId(String key, String category, String displayName, boolean defaultEnabled, boolean hasMixin) {
+    TickRustModuleId(
+            String key,
+            String category,
+            String displayName,
+            boolean defaultEnabled,
+            boolean hasMixin,
+            String... requiredModIds
+    ) {
         this.key = key;
         this.category = category;
         this.displayName = displayName;
         this.defaultEnabled = defaultEnabled;
         this.hasMixin = hasMixin;
+        this.requiredModIds = requiredModIds == null ? new String[0] : requiredModIds;
     }
 
     public String key() {
@@ -81,11 +101,70 @@ public enum TickRustModuleId {
         return hasMixin;
     }
 
+    public boolean isCore() {
+        return requiredModIds.length == 0;
+    }
+
+    public String[] requiredModIds() {
+        return requiredModIds.length == 0 ? EMPTY_MODS : requiredModIds.clone();
+    }
+
+    public boolean isAnyRequiredModLoaded() {
+        if (requiredModIds.length == 0) {
+            return true;
+        }
+        for (String modId : requiredModIds) {
+            if (isModLoadedSafe(modId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean isAnyRequiredModLoaded(Predicate<String> modChecker) {
+        if (requiredModIds.length == 0) {
+            return true;
+        }
+        if (modChecker == null) {
+            return false;
+        }
+        for (String modId : requiredModIds) {
+            if (modChecker.test(modId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isModLoadedSafe(String modId) {
+        if (modId == null || modId.isEmpty()) {
+            return false;
+        }
+        try {
+            Class<?> modListCls = Class.forName("net.neoforged.fml.ModList");
+            Object list = modListCls.getMethod("get").invoke(null);
+            if (list != null) {
+                Method isLoaded = modListCls.getMethod("isLoaded", String.class);
+                return Boolean.TRUE.equals(isLoaded.invoke(list, modId));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> loadingModList = Class.forName("net.neoforged.fml.loading.LoadingModList");
+            Object instance = loadingModList.getMethod("get").invoke(null);
+            if (instance != null) {
+                return loadingModList.getMethod("getModFileById", String.class).invoke(instance, modId) != null;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static TickRustModuleId byKey(String key) {
         if (key == null) {
             return null;
         }
-        String norm = key.trim().toLowerCase(java.util.Locale.ROOT);
+        String norm = key.trim().toLowerCase(Locale.ROOT);
         for (TickRustModuleId id : ALL) {
             if (id.key.equals(norm)) {
                 return id;

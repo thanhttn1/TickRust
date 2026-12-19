@@ -10,7 +10,7 @@ public final class CreateFluidGuard {
     }
 
     public static boolean shouldSkipEntityTick(EntityTickEvent.Pre event) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_FLOWING_FLUIDS) || event == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE) || event == null) {
             return false;
         }
         Entity entity = event.getEntity();

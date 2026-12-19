@@ -5,8 +5,8 @@ pub mod ffi;
 pub mod pool;
 
 use crate::ffi::{
-    direct_buffer_read, direct_buffer_write, ffi_guard, ABI_VERSION, ERR_INVALID_ARGUMENT,
-    ERR_INVALID_HANDLE, ERR_PANIC_CAUGHT,
+    direct_buffer_read, direct_buffer_write, ffi_guard, pack_status, ABI_VERSION,
+    ERR_INVALID_ARGUMENT, ERR_INVALID_HANDLE, ERR_PANIC_CAUGHT, STATUS_FALLBACK_JAVA,
 };
 use jni::objects::{JByteBuffer, JClass};
 use jni::sys::{jdouble, jint, jlong};
@@ -73,6 +73,7 @@ pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_na
 ) -> jint {
     ffi_guard(ERR_PANIC_CAUGHT, || {
         let freed = arena::shutdown_all();
+        core::governor::reset();
         pool::shutdown_pool();
         freed as jint
     })
@@ -1218,4 +1219,346 @@ pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_na
             Err(e) => e,
         }
     })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFSolveSlopePacked(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    ox: jint,
+    oy: jint,
+    oz: jint,
+    fluid_id: jint,
+    my_amount: jint,
+    max_dist: jint,
+    must_find_drop: jint,
+    perm_index: jint,
+) -> jlong {
+    ffi_guard(pack_status(ERR_PANIC_CAUGHT), || {
+        if handle <= 0 {
+            return pack_status(ERR_INVALID_HANDLE);
+        }
+        if !(0..=65_535).contains(&fluid_id) {
+            return pack_status(STATUS_FALLBACK_JAVA);
+        }
+        compat::flowing_fluids::with_world(handle as u64, |w| {
+            w.solve_slope_packed(
+                ox,
+                oy,
+                oz,
+                fluid_id as u16,
+                my_amount,
+                max_dist,
+                must_find_drop != 0,
+                perm_index,
+            )
+        })
+        .unwrap_or_else(pack_status)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCompatFFPatchBatch(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    in_buf: JByteBuffer<'_>,
+    count: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if count < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        if count == 0 {
+            return compat::flowing_fluids::with_world(handle as u64, |_| 0)
+                .unwrap_or(ERR_INVALID_HANDLE);
+        }
+        let c = count as usize;
+        let Some(bytes) = c.checked_mul(compat::flowing_fluids::PATCH_BATCH_RECORD_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let slice = match unsafe { direct_buffer_read(&env, &in_buf, bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match compat::flowing_fluids::with_world(handle as u64, |w| w.patch_batch(slice, c)) {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreVoxelCreateWorld(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jlong {
+    ffi_guard(0, || core::voxel_grid::create_world() as jlong)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreVoxelUploadSection(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    sy: jint,
+    cz: jint,
+    nibbles_buf: JByteBuffer<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        let slice =
+            match unsafe { direct_buffer_read(&env, &nibbles_buf, core::voxel_grid::SECTION_BYTES) }
+            {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
+        match core::voxel_grid::with_world(handle as u64, |w| w.upload_section(cx, sy, cz, slice)) {
+            Ok(Ok(mask)) => mask,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreVoxelPatchBatch(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    in_buf: JByteBuffer<'_>,
+    count: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        if count < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        if count == 0 {
+            return core::voxel_grid::with_world(handle as u64, |_| 0)
+                .unwrap_or(ERR_INVALID_HANDLE);
+        }
+        let c = count as usize;
+        let Some(bytes) = c.checked_mul(core::voxel_grid::PATCH_RECORD_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let slice = match unsafe { direct_buffer_read(&env, &in_buf, bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::voxel_grid::with_world(handle as u64, |w| w.patch_batch(slice, c)) {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => e,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreVoxelEvictSection(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cx: jint,
+    sy: jint,
+    cz: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if handle <= 0 {
+            return ERR_INVALID_HANDLE;
+        }
+        core::voxel_grid::with_world(handle as u64, |w| w.evict_section(cx, sy, cz))
+            .unwrap_or(ERR_INVALID_HANDLE)
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreVoxelRaycastLos(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    x0: jdouble,
+    y0: jdouble,
+    z0: jdouble,
+    x1: jdouble,
+    y1: jdouble,
+    z1: jdouble,
+) -> jlong {
+    ffi_guard(pack_status(ERR_PANIC_CAUGHT), || {
+        if handle <= 0 {
+            return pack_status(ERR_INVALID_HANDLE);
+        }
+        core::voxel_grid::with_world(handle as u64, |w| w.raycast_los(x0, y0, z0, x1, y1, z1))
+            .unwrap_or_else(pack_status)
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreVoxelSolveAStar(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    sx: jint,
+    sy: jint,
+    sz: jint,
+    tx: jint,
+    ty: jint,
+    tz: jint,
+    max_nodes: jint,
+    max_range: jint,
+    mob_flags: jint,
+    out_buf: JByteBuffer<'_>,
+    out_bytes: jint,
+) -> jlong {
+    ffi_guard(pack_status(ERR_PANIC_CAUGHT), || {
+        if handle <= 0 {
+            return pack_status(ERR_INVALID_HANDLE);
+        }
+        if out_bytes <= 0 {
+            return pack_status(ERR_INVALID_ARGUMENT);
+        }
+        let out = match unsafe { direct_buffer_write(&env, &out_buf, out_bytes as usize) } {
+            Ok(s) => s,
+            Err(e) => return pack_status(e),
+        };
+        core::voxel_grid::with_world(handle as u64, |w| {
+            w.solve_astar_grid(sx, sy, sz, tx, ty, tz, max_nodes, max_range, mob_flags, out)
+        })
+        .unwrap_or_else(pack_status)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreEntitySpatialMerge(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    in_buf: JByteBuffer<'_>,
+    count: jint,
+    radius_xz: jdouble,
+    radius_y: jdouble,
+    out_pairs_buf: JByteBuffer<'_>,
+    max_pairs: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if count < 0 || max_pairs < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        if !radius_xz.is_finite() || !radius_y.is_finite() || radius_xz < 0.0 || radius_y < 0.0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        if count < 2 || max_pairs == 0 {
+            return 0;
+        }
+        let c = count as usize;
+        let mp = max_pairs as usize;
+        let Some(in_bytes) = c.checked_mul(core::spatial::MERGE_RECORD_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let Some(out_bytes) = mp.checked_mul(core::spatial::MERGE_PAIR_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let inp = match unsafe { direct_buffer_read(&env, &in_buf, in_bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_pairs_buf, out_bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::spatial::solve_entity_spatial_merge(inp, c, radius_xz, radius_y, out, mp) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreGovernorRecordTick(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    tick_duration_ns: jlong,
+    target_mspt: jdouble,
+    tier2_start_ms: jdouble,
+    tier3_start_ms: jdouble,
+    hard_cap_ms: jdouble,
+    max_stride: jint,
+) -> jlong {
+    ffi_guard(core::governor::calm_default_packed(), || {
+        core::governor::record_tick(
+            tick_duration_ns,
+            target_mspt,
+            tier2_start_ms,
+            tier3_start_ms,
+            hard_cap_ms,
+            max_stride,
+        )
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreGovernorReset(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, core::governor::reset)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreTelemetryRecordHdr(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    slot_id: jint,
+    duration_ns: jlong,
+) {
+    ffi_guard((), || core::telemetry::record_hdr(slot_id, duration_ns));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreTelemetryExportHdr(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    out_buf: JByteBuffer<'_>,
+    max_slots: jint,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, || {
+        if max_slots < 0 {
+            return ERR_INVALID_ARGUMENT;
+        }
+        if max_slots == 0 {
+            return 0;
+        }
+        let slots = (max_slots as usize).min(core::telemetry::HDR_SLOT_COUNT);
+        let Some(bytes) = slots.checked_mul(core::telemetry::HDR_EXPORT_RECORD_BYTES) else {
+            return ERR_INVALID_ARGUMENT;
+        };
+        let out = match unsafe { direct_buffer_write(&env, &out_buf, bytes) } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match core::telemetry::export_hdr(out, slots) {
+            Ok(n) => n,
+            Err(e) => e,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_me_thanhtnt2_tickrust_nativebridge_TickRustNative_nativeCoreTelemetryResetHdr(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jint {
+    ffi_guard(ERR_PANIC_CAUGHT, core::telemetry::reset_hdr)
 }

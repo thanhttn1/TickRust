@@ -29,7 +29,7 @@ public abstract class AirCurrentMixin {
 
     @Inject(method = "tickAffectedEntities(Lnet/minecraft/world/level/Level;)V", at = @At("HEAD"), cancellable = true)
     private void tickrust$skipEmptyAffectedEntities(Level world, CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE)) {
             return;
         }
         if (this.caughtEntities == null || this.caughtEntities.isEmpty()) {
@@ -43,7 +43,7 @@ public abstract class AirCurrentMixin {
 
     @Inject(method = "findEntities()V", at = @At("HEAD"), cancellable = true)
     private void tickrust$skipIdleFindEntities(CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE)) {
             return;
         }
         if (this.maxDistance <= 0.0f || this.source == null || this.source.getSpeed() == 0.0f) {

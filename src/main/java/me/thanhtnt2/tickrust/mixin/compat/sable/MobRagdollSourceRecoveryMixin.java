@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class MobRagdollSourceRecoveryMixin {
     @Inject(method = "active(Lnet/minecraft/world/entity/LivingEntity;)Z", at = @At("HEAD"), cancellable = true)
     private static void tickrust$zeroAllocActive(LivingEntity entity, CallbackInfoReturnable<Boolean> cir) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE)) {
             return;
         }
         if (SableIdleCaches.isRagdollRecoveryAbsent(entity)) {
@@ -23,7 +23,7 @@ public abstract class MobRagdollSourceRecoveryMixin {
 
     @Inject(method = "hasRecord(Lnet/minecraft/world/entity/LivingEntity;)Z", at = @At("HEAD"), cancellable = true)
     private static void tickrust$zeroAllocHasRecord(LivingEntity entity, CallbackInfoReturnable<Boolean> cir) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE)) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE)) {
             return;
         }
         if (SableIdleCaches.isRagdollRecoveryAbsent(entity)) {

@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.Map;
@@ -37,7 +38,9 @@ final class SableCompatSupport {
         try {
             Field f = PhysicsChunkTicketManager.class.getDeclaredField("physicsChunks");
             f.setAccessible(true);
-            return MethodHandles.lookup().unreflectGetter(f);
+            return MethodHandles.lookup()
+                    .unreflectGetter(f)
+                    .asType(MethodType.methodType(Map.class, Object.class));
         } catch (Throwable t) {
             return null;
         }
@@ -119,21 +122,25 @@ final class SableCompatSupport {
         if (level == null || sectionPos == null || ticketManager == null || PHYSICS_CHUNKS_GETTER == null) {
             return SableIdleCaches.ACTION_RUN_ORIGINAL;
         }
-        SubLevelContainer container = SubLevelContainer.getContainer(level);
-        if (container != null && container.inBounds(sectionPos.x(), sectionPos.z())) {
-            return SableIdleCaches.ACTION_RUN_ORIGINAL;
-        }
         Map<?, ?> physicsChunks;
         try {
-            physicsChunks = (Map<?, ?>) PHYSICS_CHUNKS_GETTER.invoke(ticketManager);
+            physicsChunks = (Map<?, ?>) PHYSICS_CHUNKS_GETTER.invokeExact(ticketManager);
         } catch (Throwable t) {
             return SableIdleCaches.ACTION_RUN_ORIGINAL;
         }
         if (physicsChunks == null) {
             return SableIdleCaches.ACTION_RUN_ORIGINAL;
         }
-        boolean noBodies = (arbitraryObjects == null || arbitraryObjects.isEmpty())
-                && (container == null || container.getAllSubLevels().isEmpty());
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        boolean noSubLevels = container == null || container.getAllSubLevels().isEmpty();
+        boolean noArbitrary = arbitraryObjects == null || arbitraryObjects.isEmpty();
+        if (noSubLevels && physicsChunks.isEmpty()) {
+            return noArbitrary ? SableIdleCaches.ACTION_SKIP_ALL : SableIdleCaches.ACTION_WAKE_ONLY;
+        }
+        if (!noSubLevels && container.inBounds(sectionPos.x(), sectionPos.z())) {
+            return SableIdleCaches.ACTION_RUN_ORIGINAL;
+        }
+        boolean noBodies = noArbitrary && noSubLevels;
         if (physicsChunks.isEmpty()) {
             return noBodies ? SableIdleCaches.ACTION_SKIP_ALL : SableIdleCaches.ACTION_WAKE_ONLY;
         }

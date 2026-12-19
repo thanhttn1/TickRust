@@ -35,7 +35,7 @@ public abstract class SubLevelInclusiveLevelEntityGetterMixin<T extends EntityAc
             cancellable = true
     )
     private void tickrust$bypassEmptySubLevelsConsumer(AABB aabb, Consumer<T> consumer, CallbackInfo ci) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE) || aabb == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || aabb == null) {
             return;
         }
         if (aabb.getSize() <= 100000.0 && SableIdleCaches.hasNoSubLevels(this.level)) {
@@ -55,7 +55,7 @@ public abstract class SubLevelInclusiveLevelEntityGetterMixin<T extends EntityAc
             AbortableIterationConsumer<U> consumer,
             CallbackInfo ci
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_CREATE_AND_SABLE) || aabb == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || aabb == null) {
             return;
         }
         if (aabb.getSize() <= 100000.0 && SableIdleCaches.hasNoSubLevels(this.level)) {
