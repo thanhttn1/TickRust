@@ -2,6 +2,7 @@ package me.thanhtnt2.tickrust.compat.mobs;
 
 import divinerpg.recipe.FireConversionRecipe;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.world.item.Item;
@@ -20,14 +21,18 @@ public final class DivineRpgCache {
     private static final Map<RecipeManager, FireInputCache> FIRE_RECIPES = new WeakHashMap<>();
 
     static {
-        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_MISC_IDLE_GUARDS, () -> {
-            synchronized (FIRE_RECIPES) {
-                FIRE_RECIPES.clear();
-            }
-        });
+        TickRust.registerTagsUpdatedHook(DivineRpgCache::clearAll);
+        TickRust.registerUnloadHook(DivineRpgCache::clearAll);
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_MISC_IDLE_GUARDS, DivineRpgCache::clearAll);
     }
 
     private DivineRpgCache() {
+    }
+
+    public static void clearAll() {
+        synchronized (FIRE_RECIPES) {
+            FIRE_RECIPES.clear();
+        }
     }
 
     public static boolean canSkipFireConversion(RecipeManager rm, Item item) {

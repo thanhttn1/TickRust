@@ -10,7 +10,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 @Mixin(value = FloodFill3D.class, remap = false)
@@ -32,7 +33,7 @@ public abstract class AdAstraFloodFillMixin {
             return;
         }
         if (level == null || startingPos == null || maxPositions <= 0 || !level.isLoaded(startingPos)) {
-            cir.setReturnValue(Collections.emptySet());
+            cir.setReturnValue(limitToArea ? new LinkedHashSet<>(0) : new HashSet<>(0));
         }
     }
 }

@@ -35,10 +35,18 @@ class NativeFoundationTest {
     }
 
     @Test
-    void abiVersionAndSmokeAddWork() {
-        assertEquals(NativeBridgeLoader.EXPECTED_ABI_VERSION, TickRustNative.nativeAbiVersion());
+    void abiVersion2AndSmokeAddAndPoolDefaultWork() {
+        assertEquals(2, NativeBridgeLoader.EXPECTED_ABI_VERSION);
+        assertEquals(2, TickRustNative.nativeAbiVersion());
         assertEquals(579, TickRustNative.nativeSelfTestAdd(123, 456));
         assertTrue(TickRustNative.nativeCpuFeatures() >= 0);
+
+        int autoThreads = TickRustNative.nativeConfigurePool(0);
+        if (Runtime.getRuntime().availableProcessors() <= 4) {
+            assertEquals(1, autoThreads, "4C/4T or smaller CPUs must default to 1 burst thread (TR-AUD-102)");
+        } else {
+            assertTrue(autoThreads >= 1 && autoThreads <= 8);
+        }
     }
 
     @Test
@@ -81,6 +89,8 @@ class NativeFoundationTest {
             assertTrue(lease.buffer().capacity() >= 8192);
         }
         assertTrue(DirectBufferPool.pooledBytesEstimate() <= RuntimeFlags.getMaxOffheapBufferBytes());
+        DirectBufferPool.clearThreadLocalPool();
+        assertEquals(0L, DirectBufferPool.pooledBytesEstimate());
     }
 
     @Test

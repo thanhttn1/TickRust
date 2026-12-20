@@ -32,7 +32,7 @@ public abstract class ItemEntityMergeMixin implements CoreItemEntityAccess {
         this.tryToMerge(other);
     }
 
-    @Inject(method = "mergeWithNeighbours()V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "mergeWithNeighbours()V", at = @At("HEAD"), cancellable = true, require = 1)
     private void tickrust$skipBatchedItemMerge(CallbackInfo ci) {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_ITEM_XP_MERGE)) {
             return;

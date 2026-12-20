@@ -1,7 +1,6 @@
 package me.thanhtnt2.tickrust.mixin.compat.hbm;
 
 import com.hbm.handler.EntityEffectHandler;
-import me.thanhtnt2.tickrust.compat.hbm.HbmFastCaches;
 import me.thanhtnt2.tickrust.compat.hbm.HbmMixinCaches;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
@@ -26,16 +25,23 @@ public abstract class EntityEffectHandlerMixin {
             return;
         }
         BlockPos pos = entity.blockPosition();
-        long quartKey = HbmFastCaches.quartPosKey(pos);
+        long blockKey = pos.asLong();
+        int dimIdentity = System.identityHashCode(level);
         long now = level.getGameTime();
         long[] state = HbmMixinCaches.getBiomeState(entity);
-        if (state != null && state[2] == 1L && state[0] == quartKey && (now - state[1]) < 40L) {
-            ci.cancel();
-            return;
+        if (state != null && state.length >= 4
+                && state[2] == 1L
+                && state[0] == blockKey
+                && state[3] == dimIdentity) {
+            long dt = now - state[1];
+            if (dt >= 0L && dt < 40L) {
+                ci.cancel();
+                return;
+            }
         }
         float rad = EntityEffectHandler.craterBiomeRad(level.getBiome(pos), false);
         boolean isClean = rad <= 0.0f;
-        HbmMixinCaches.putBiomeState(entity, state, quartKey, now, isClean);
+        HbmMixinCaches.putBiomeState(entity, state, blockKey, dimIdentity, now, isClean);
         if (isClean) {
             ci.cancel();
         }

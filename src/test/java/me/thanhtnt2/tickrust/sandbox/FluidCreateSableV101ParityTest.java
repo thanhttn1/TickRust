@@ -66,13 +66,32 @@ final class FluidCreateSableV101ParityTest {
     }
 
     private static int uploadSection(long handle, int cx, int sy, int cz, int fluidId, int epoch, byte[] data) {
-        try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(4096)) {
+        try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(4096);
+             DirectBufferPool.Lease evictLease = DirectBufferPool.acquire(16)) {
             ByteBuffer buf = lease.buffer();
             buf.clear();
             buf.put(data, 0, 4096);
             buf.flip();
-            return TickRustNative.nativeCompatFFUploadSection(handle, cx, sy, cz, fluidId, epoch, buf);
+            return TickRustNative.nativeCompatFFUploadSection(handle, cx, sy, cz, fluidId, epoch, buf, evictLease.buffer());
         }
+    }
+
+    private static int patchSingle(long handle, int bx, int by, int bz, int fluidId, int voxel) {
+        try (DirectBufferPool.Lease patchL = DirectBufferPool.acquire(32)) {
+            ByteBuffer pb = patchL.buffer();
+            pb.putInt(0, bx);
+            pb.putInt(4, by);
+            pb.putInt(8, bz);
+            pb.putInt(12, fluidId);
+            pb.putInt(16, voxel);
+            return TickRustNative.nativeCompatFFPatchBatch(handle, pb, 1);
+        }
+    }
+
+    private static int solveSlopeStatus(long handle, int ox, int oy, int oz, int fluidId, int amt, int maxDist, int mustDrop, int perm) {
+        long packed = TickRustNative.nativeCompatFFSolveSlopePacked(handle, ox, oy, oz, fluidId, amt, maxDist, mustDrop, perm);
+        assertFalse(TickRustNative.isPackedNeedSection(packed), "Unexpected STATUS_NEED_SECTION");
+        return TickRustNative.decodePackedStatus(packed);
     }
 
     @Test
@@ -93,70 +112,63 @@ final class FluidCreateSableV101ParityTest {
         sec[voxIdx(8, 4, 9)] = (byte) VOXEL_SOLID;
         assertEquals(0, uploadSection(handle, 0, 0, 0, 1, 1, sec));
 
-        try (DirectBufferPool.Lease metaLease = DirectBufferPool.acquire(16);
-             DirectBufferPool.Lease outLease = DirectBufferPool.acquire(64 * 16)) {
-            ByteBuffer meta = metaLease.buffer();
+        try (DirectBufferPool.Lease outLease = DirectBufferPool.acquire(64 * 16)) {
             ByteBuffer out = outLease.buffer();
 
-            int dirEast = TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 0, meta);
+            int dirEast = solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 0);
             assertEquals(1, dirEast, "Expected EAST drop at dist 2");
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 8, 3, 7, 1, VOXEL_AIR));
-            assertEquals(0, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 0, meta),
+            assertEquals(1, patchSingle(handle, 8, 3, 7, 1, VOXEL_AIR));
+            assertEquals(0, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 0),
                     "Closer immediate NORTH drop must beat dist-2 EAST drop");
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 9, 3, 8, 1, VOXEL_AIR));
-            assertEquals(0, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 0, meta));
-            assertEquals(1, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 16, meta));
-            assertEquals(1, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 22, meta));
-            assertEquals(0, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 8, meta));
+            assertEquals(1, patchSingle(handle, 9, 3, 8, 1, VOXEL_AIR));
+            assertEquals(0, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 0));
+            assertEquals(1, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 16));
+            assertEquals(1, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 22));
+            assertEquals(0, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 8));
             int northWins = 0;
             int eastWins = 0;
             for (int perm = 0; perm < 24; perm++) {
-                int d = TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, perm, meta);
+                int d = solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, perm);
                 assertTrue(d == 0 || d == 1, "Tie between N and E must resolve to 0 or 1, got " + d);
-                if (d == 0) {
-                    northWins++;
-                } else {
-                    eastWins++;
-                }
+                if (d == 0) northWins++;
+                else eastWins++;
             }
             assertEquals(12, northWins);
             assertEquals(12, eastWins);
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 8, 4, 7, 1, VOXEL_LIQUID | 2));
+            assertEquals(1, patchSingle(handle, 8, 4, 7, 1, VOXEL_LIQUID | 2));
             for (int perm = 0; perm < 24; perm++) {
-                assertEquals(0, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, perm, meta),
+                assertEquals(0, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, perm),
                         "Lower neighbor amount must sort first regardless of permIndex=" + perm);
             }
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 7, 4, 8, 1, VOXEL_FALLBACK));
-            assertEquals(TickRustNative.STATUS_FALLBACK_JAVA,
-                    TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 0, meta));
+            assertEquals(1, patchSingle(handle, 7, 4, 8, 1, VOXEL_FALLBACK));
+            assertEquals(TickRustNative.STATUS_FALLBACK_JAVA, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 0));
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 7, 4, 8, 1, VOXEL_FOREIGN));
-            assertEquals(TickRustNative.STATUS_FALLBACK_JAVA,
-                    TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 0, meta));
+            assertEquals(1, patchSingle(handle, 7, 4, 8, 1, VOXEL_FOREIGN));
+            assertEquals(TickRustNative.STATUS_FALLBACK_JAVA, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 0));
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 7, 4, 8, 1, VOXEL_LIQUID | 4));
-            assertEquals(0, TickRustNative.nativeCompatFFSolveSlope(handle, 8, 4, 8, 1, 5, 4, 0, 0, meta));
+            assertEquals(1, patchSingle(handle, 7, 4, 8, 1, VOXEL_LIQUID | 4));
+            assertEquals(0, solveSlopeStatus(handle, 8, 4, 8, 1, 5, 4, 0, 0));
 
-            int need = TickRustNative.nativeCompatFFSolveSlope(handle, 15, 4, 8, 1, 5, 4, 0, 0, meta);
-            assertEquals(TickRustNative.STATUS_NEED_SECTION, need);
-            assertEquals(1, meta.getInt(0));
-            assertEquals(0, meta.getInt(4));
-            assertEquals(0, meta.getInt(8));
+            long need = TickRustNative.nativeCompatFFSolveSlopePacked(handle, 15, 4, 8, 1, 5, 4, 0, 0);
+            assertTrue(TickRustNative.isPackedNeedSection(need));
+            assertEquals(1, TickRustNative.decodePackedSectionX(need));
+            assertEquals(0, TickRustNative.decodePackedSectionY(need));
+            assertEquals(0, TickRustNative.decodePackedSectionZ(need));
 
             assertEquals(0, uploadSection(handle, 1, 0, 0, 1, 1, filledSection(VOXEL_SOLID)));
-            int afterUpload = TickRustNative.nativeCompatFFSolveSlope(handle, 15, 4, 8, 1, 5, 4, 0, 0, meta);
+            int afterUpload = solveSlopeStatus(handle, 15, 4, 8, 1, 5, 4, 0, 0);
             assertTrue(afterUpload >= -1 && afterUpload <= 3);
 
             assertTrue(TickRustNative.nativeCompatFFEvictSection(handle, 1, 0, 0) >= 0);
-            int afterEvict = TickRustNative.nativeCompatFFSolveSlope(handle, 15, 4, 8, 1, 5, 4, 0, 0, meta);
-            assertEquals(TickRustNative.STATUS_NEED_SECTION, afterEvict);
-            assertEquals(1, meta.getInt(0));
-            assertEquals(0, meta.getInt(4));
-            assertEquals(0, meta.getInt(8));
+            long afterEvict = TickRustNative.nativeCompatFFSolveSlopePacked(handle, 15, 4, 8, 1, 5, 4, 0, 0);
+            assertTrue(TickRustNative.isPackedNeedSection(afterEvict));
+            assertEquals(1, TickRustNative.decodePackedSectionX(afterEvict));
+            assertEquals(0, TickRustNative.decodePackedSectionY(afterEvict));
+            assertEquals(0, TickRustNative.decodePackedSectionZ(afterEvict));
 
             assertEquals(0, TickRustNative.nativeCompatFFBeginTick(handle, 10));
             byte[] ocean = filledSection(VOXEL_LIQUID | 8);
@@ -229,7 +241,7 @@ final class FluidCreateSableV101ParityTest {
             assertEquals(0, out.get(14) & 0xFF);
             assertEquals(0, out.get(30) & 0xFF);
 
-            assertEquals(1, TickRustNative.nativeCompatFFPatchVoxel(handle, 7, 5, 5, 1, VOXEL_FALLBACK));
+            assertEquals(1, patchSingle(handle, 7, 5, 5, 1, VOXEL_FALLBACK));
             assertEquals(TickRustNative.STATUS_FALLBACK_JAVA,
                     TickRustNative.nativeCompatFFSolveConnectedPlace(handle, 5, 5, 5, 1, 9, 40, 0, 42L, out, 64));
 
@@ -684,8 +696,9 @@ final class FluidCreateSableV101ParityTest {
         ByteBuffer heap = ByteBuffer.allocate(64);
         assertTrue(TickRustNative.nativeCompatPipesSolveNetwork(heap, 64, heap, 64) < 0);
         assertTrue(TickRustNative.nativeCompatCreateCollideMany(heap, 160, heap, 88) < 0);
-        assertTrue(TickRustNative.nativeCompatFFUploadSection(-1L, 0, 0, 0, 1, 1, heap) < 0);
-        assertTrue(TickRustNative.nativeCompatFFSolveSlope(-1L, 0, 0, 0, 1, 4, 4, 0, 0, heap) < 0);
+        assertTrue(TickRustNative.nativeCompatFFUploadSection(-1L, 0, 0, 0, 1, 1, heap, heap) < 0);
+        assertTrue(TickRustNative.decodePackedStatus(
+                TickRustNative.nativeCompatFFSolveSlopePacked(-1L, 0, 0, 0, 1, 4, 4, 0, 0)) < 0);
         assertTrue(TickRustNative.nativeCompatFFSolveConnectedPlace(-1L, 0, 0, 0, 1, 4, 40, 0, 1L, heap, 4) < 0);
         assertEquals(0, TickRustNative.nativeActiveHandles());
         assertEquals(0L, TickRustNative.nativeEstimatedOffheapBytes());

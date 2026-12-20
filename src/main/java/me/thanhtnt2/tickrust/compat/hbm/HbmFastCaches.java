@@ -17,7 +17,6 @@ import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 
 import java.lang.ref.WeakReference;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,15 +24,19 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class HbmFastCaches {
     private static final int MAX_ID_CACHE = 4096;
     private static final int RADAR_IDLE_TICKS = 40;
+    private static final int MAX_PACK_SCRATCH_CAP = 65_536;
+
     private static final Map<String, ResourceLocation> PARSED_IDS = new ConcurrentHashMap<>(256);
     private static final Map<ResourceKey<Level>, String> DIM_STRINGS = new ConcurrentHashMap<>(16);
 
     private static final ThreadLocal<ByteBuf> PACK_SCRATCH = ThreadLocal.withInitial(() -> Unpooled.buffer(512));
     private static final ThreadLocal<byte[]> PREBUILT_PAYLOAD = new ThreadLocal<>();
 
-    private static final Map<ServerLevel, HashMap<String, Object>> SAVED_DATA_CACHE = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastSavedDataLevelRef;
-    private static HashMap<String, Object> lastSavedDataMap;
+    private record LastSavedDataSlot(WeakReference<ServerLevel> levelRef, ConcurrentHashMap<String, Object> map) {
+    }
+
+    private static final Map<ServerLevel, ConcurrentHashMap<String, Object>> SAVED_DATA_CACHE = new WeakHashMap<>();
+    private static volatile LastSavedDataSlot lastSavedDataSlot;
 
     private static volatile int lastRadarTick = Integer.MIN_VALUE;
     private static volatile int lastRadarPopulatedTick = Integer.MIN_VALUE;
@@ -67,6 +70,10 @@ public final class HbmFastCaches {
         if (server != null) {
             lastRadarPopulatedTick = server.getTickCount();
         }
+    }
+
+    public static boolean wasRadarPopulatedThisTick(MinecraftServer server) {
+        return server != null && lastRadarPopulatedTick == server.getTickCount();
     }
 
     public static void ensureRadarPopulated(Level level) {
@@ -103,33 +110,43 @@ public final class HbmFastCaches {
         return (now - last) > RADAR_IDLE_TICKS;
     }
 
+    public static String canonicalSavedDataKey(String name) {
+        return name == null ? null : name.replace(':', '_');
+    }
+
     public static Object getSavedData(ServerLevel level, String name) {
         if (level == null || name == null) {
             return null;
         }
-        HashMap<String, Object> map = getSavedDataMapIfPresent(level);
-        return map == null ? null : map.get(name);
+        ConcurrentHashMap<String, Object> map = getSavedDataMapIfPresent(level);
+        return map == null ? null : map.get(canonicalSavedDataKey(name));
     }
 
     public static void putSavedDataIfAbsent(ServerLevel level, String name, Object data) {
         if (level == null || name == null || data == null) {
             return;
         }
-        HashMap<String, Object> fast = getSavedDataMapIfPresent(level);
-        if (fast != null && fast.get(name) == data) {
+        String key = canonicalSavedDataKey(name);
+        ConcurrentHashMap<String, Object> fast = getSavedDataMapIfPresent(level);
+        if (fast != null) {
+            if (fast.get(key) == data) {
+                return;
+            }
+            if (fast.size() < 256) {
+                fast.put(key, data);
+            }
             return;
         }
         synchronized (SAVED_DATA_CACHE) {
-            HashMap<String, Object> map = SAVED_DATA_CACHE.get(level);
+            ConcurrentHashMap<String, Object> map = SAVED_DATA_CACHE.get(level);
             if (map == null) {
-                map = new HashMap<>(16);
+                map = new ConcurrentHashMap<>(16);
                 SAVED_DATA_CACHE.put(level, map);
             }
             if (map.size() < 256) {
-                map.put(name, data);
+                map.put(key, data);
             }
-            lastSavedDataLevelRef = new WeakReference<>(level);
-            lastSavedDataMap = map;
+            lastSavedDataSlot = new LastSavedDataSlot(new WeakReference<>(level), map);
         }
     }
 
@@ -139,10 +156,9 @@ public final class HbmFastCaches {
         }
         synchronized (SAVED_DATA_CACHE) {
             SAVED_DATA_CACHE.remove(level);
-            WeakReference<ServerLevel> ref = lastSavedDataLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastSavedDataLevelRef = null;
-                lastSavedDataMap = null;
+            LastSavedDataSlot slot = lastSavedDataSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastSavedDataSlot = null;
             }
         }
     }
@@ -150,21 +166,19 @@ public final class HbmFastCaches {
     public static void clearSavedDataCache() {
         synchronized (SAVED_DATA_CACHE) {
             SAVED_DATA_CACHE.clear();
-            lastSavedDataLevelRef = null;
-            lastSavedDataMap = null;
+            lastSavedDataSlot = null;
         }
     }
 
-    private static HashMap<String, Object> getSavedDataMapIfPresent(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastSavedDataLevelRef;
-        if (ref != null && ref.get() == level) {
-            return lastSavedDataMap;
+    private static ConcurrentHashMap<String, Object> getSavedDataMapIfPresent(ServerLevel level) {
+        LastSavedDataSlot slot = lastSavedDataSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (SAVED_DATA_CACHE) {
-            HashMap<String, Object> map = SAVED_DATA_CACHE.get(level);
+            ConcurrentHashMap<String, Object> map = SAVED_DATA_CACHE.get(level);
             if (map != null) {
-                lastSavedDataLevelRef = new WeakReference<>(level);
-                lastSavedDataMap = map;
+                lastSavedDataSlot = new LastSavedDataSlot(new WeakReference<>(level), map);
             }
             return map;
         }
@@ -191,7 +205,13 @@ public final class HbmFastCaches {
 
     public static RegistryFriendlyByteBuf acquirePackBuf(RegistryAccess access) {
         ByteBuf raw = PACK_SCRATCH.get();
-        raw.clear();
+        if (raw.capacity() > MAX_PACK_SCRATCH_CAP) {
+            raw.release();
+            raw = Unpooled.buffer(512);
+            PACK_SCRATCH.set(raw);
+        } else {
+            raw.clear();
+        }
         return new RegistryFriendlyByteBuf(raw, access, ConnectionType.NEOFORGE);
     }
 
@@ -246,6 +266,9 @@ public final class HbmFastCaches {
         if (amount <= 0L || share <= 0L || total <= 0L || cap <= 0L) {
             return 0L;
         }
+        if (share >= total) {
+            return Math.min(amount, cap);
+        }
         if (amount <= Long.MAX_VALUE / share) {
             long q = (amount * share) / total;
             return Math.min(q, cap);
@@ -284,12 +307,17 @@ public final class HbmFastCaches {
     }
 
     public static double[] buildAttenuationTableExact(float nukeRes, int radius) {
+        return buildAttenuationTableExact(nukeRes, radius, radius);
+    }
+
+    public static double[] buildAttenuationTableExact(float nukeRes, int strength, int radius) {
         int len = radius + 1;
         double[] table = new double[len];
-        double ceilStr = Math.max(1.0, radius);
+        double ceilStr = Math.max(1.0, Math.ceil((double) strength));
+        double res = Math.max(0.001, (double) nukeRes);
         for (int dist = 0; dist < len; dist++) {
-            double attenFactor = (100.0 - (dist / ceilStr) * 100.0) * 0.07;
-            table[dist] = StrictMath.pow(Math.max(0.001, nukeRes), 7.5 - attenFactor);
+            double attenFactor = (100.0 - ((double) dist / ceilStr) * 100.0) * 0.07;
+            table[dist] = StrictMath.pow(res, 7.5 - attenFactor);
         }
         return table;
     }
@@ -298,6 +326,11 @@ public final class HbmFastCaches {
         PARSED_IDS.clear();
         DIM_STRINGS.clear();
         PREBUILT_PAYLOAD.remove();
+        ByteBuf raw = PACK_SCRATCH.get();
+        if (raw != null && raw.refCnt() > 0) {
+            raw.release();
+        }
+        PACK_SCRATCH.remove();
         clearSavedDataCache();
         lastRadarTick = Integer.MIN_VALUE;
         lastRadarPopulatedTick = Integer.MIN_VALUE;

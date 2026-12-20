@@ -10,12 +10,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(LivingEntity.class)
+@Mixin(value = LivingEntity.class, priority = 1100)
 public abstract class LivingEntityLosMixin {
     @Inject(
             method = "hasLineOfSight(Lnet/minecraft/world/entity/Entity;)Z",
             at = @At("HEAD"),
-            cancellable = true
+            cancellable = true,
+            require = 1
     )
     private void tickrust$fastVoxelLineOfSight(Entity target, CallbackInfoReturnable<Boolean> cir) {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_SYMMETRIC_LOS)) {

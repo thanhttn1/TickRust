@@ -21,7 +21,15 @@ public abstract class XNetEnergyChannelMixin {
     @Shadow
     private List<EnergyConnectedEntity> energyConsumers;
 
-    @Inject(method = "tick(ILmcjty/rftoolsbase/api/xnet/channels/IControllerContext;)V", at = @At("HEAD"), cancellable = true)
+    @Inject(
+            method = "tick(ILmcjty/rftoolsbase/api/xnet/channels/IControllerContext;)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lmcjty/xnet/apiimpl/energy/EnergyChannelSettings;updateCache(ILmcjty/rftoolsbase/api/xnet/channels/IControllerContext;)V",
+                    shift = At.Shift.AFTER
+            ),
+            cancellable = true
+    )
     private void tickrust$skipUnpairedEnergyChannel(int channel, IControllerContext context, CallbackInfo ci) {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_XNET)) {
             return;

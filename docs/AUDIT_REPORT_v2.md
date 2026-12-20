@@ -8,6 +8,7 @@
   - **Đối chiếu bytecode thực (`javap -p -c` + OW2 ASM 9.11)** trên `neoforge-21.1.268-merged.jar`, `neoforge-21.1.268-sources.jar` và **841 mod JARs + nested JiJ (`META-INF/jarjar/*.jar`)** thuộc cả 3 modpack thực tế: `ntm-1-21-1` (264 mods incl. JiJ), `industrialization-hard-part-3` (`ihp3`, 346 mods incl. JiJ), và `create-only` (293 mods incl. JiJ).
   - **7 kịch bản Chaos Adversarial thực thi trực tiếp** trên `build/libs/tickrust-2.0.0.jar` (`1,530,526 B`, 192 `.class`) + `tickrust_native.dll` (`684,544 B`, SHA-256 `3bb15268...3b93`).
   - **Đo đạc JNI vs Java 21 C2 thực nghiệm** trên i5-7300HQ (9/9 Core Rust kernels + 6 nguyên mẫu Core v2.1/v3.0 `B1`–`B6` + giải phẫu 7 Spark profiles thật & 3 tệp `debug.log`).
+  - **Tái kiểm toán pháp y Vòng 2 (`v1.0.1` `17a2e7c` vs `v2.0.0`) & Mô phỏng Mass-Scale (`10 → 20.000` đối tượng):** Đối chiếu trực tiếp `git show 17a2e7c`, `javap -p -c` trên `lithium-neoforge-0.15.4+mc1.21.1.jar` (`servercore-1.5.19`, `modernfix-5.28.0`, `forgerust-0.1.7.4`), và chạy **5 kịch bản Mass-Scale Sandbox** không dùng reflection trong vòng đo (`-Xmx4G -XX:MaxDirectMemorySize=512m`) gồm **23 dynamic runtime parity probes** + **5 kiểm chứng chẩn đoán/ASM tĩnh** dưới Luật Chấm Tối thượng (**Supreme Law**).
 
 ---
 
@@ -27,22 +28,24 @@
 | **Coverage Mã nguồn** | Kiểm toán toàn bộ kho mã nguồn `TickRust` | **100.0%** | **204 / 204** tệp khả kiểm đã đọc toàn văn (`0` tệp bỏ sót). |
 | **Live Chaos Simulation (7 kịch bản)** | `tickrust-2.0.0.jar` + `tickrust_native.dll` (630+ torture, 12k+ races, 20× world cycle, 12k+ fuzz) | **0 CRASH / 26 BUGS** | **0 JVM crash, 0 accidental Rust panic** (`ffi_guard` vững); nhưng tái hiện trực tiếp **18/18 alias UB**, **re-entrancy clobber (`117 -> 0`)**, **80% quad-JVM DLL lock fail**, **`+86.88 MiB` drift**, **`±Inf` Pipes leak**. |
 | **Runtime Boot Logs** | `TickRust/logs/*` (`latest.log`, `debug.log`, 23 `.gz`) | **KHÔNG CÓ** | 100% log là từ Gradle `[Test worker]`, **0 log khởi động Minecraft client/server thật** (`NEEDS_IN_GAME_TEST`). |
-| **Tổng số Lỗi sau Khử trùng lặp** | Hợp nhất 163 phát hiện thô từ 8 shards + `README.md` | **98 Lỗi** | **12 P0-Critical \| 42 P1-High \| 31 P2-Medium \| 13 P3-Low** (`TR-AUD-001` .. `TR-AUD-098`). |
+| **Tái Kiểm toán Phản ánh Người dùng (`v1.0.1` vs `v2.0.0`)** | `git show 17a2e7c` + `javap -p -c` Lithium `0.15.4` + Vanilla `FOLLOW_RANGE` | **3/3 XÁC NHẬN** | Xác nhận cả 3 điểm phản ánh ở `v1.0.1`; `v2.0.0` vẫn hồi quy với Default Lithium `0.15.4` (**`+2.532 ms` / `0.65×`** ở `2k` Husks, **`+2.297 ms` / `0.74×`** ở `5.7k` mixed; `mixin.ai.pathing=false`, `mixin.experimental=false` mặc định) & `CoreTrackerDiffEngine` Rust vẫn chết 100%. |
+| **Mass-Scale Sandbox (10 → 20k Đối tượng, Supreme Law)** | 5 kịch bản (`S1`–`S5`), 23 dynamic parity probes + 1 ASM static check (`-Xmx4G -XX:MaxDirectMemorySize=512m`) | **`0 / 5 PASS`** | **`21 / 23` dynamic parity FAIL** + **`1 / 1` ASM static FAIL** (`STATIC-BYTECODE-5.4`); **100% S1 (9/9) & S5 (12/12)** + `2C-20k` + `S3-10k` **`FAIL (DIRECT_LEAK_OVERFLOW)`** (tới `+46.9 MB/s`); `TPS < 10.0` ở `1D-10k`, `2C-Cluster-10k`, `S4 R=4×1k`, `S4 R=8×100/1k`; 0 crash / 0 panic. |
+| **Tổng số Lỗi sau Khử trùng lặp** | Hợp nhất Vòng 1 (8 shards + `README.md`) + Vòng 2 (2 shards tái kiểm toán & mass-scale) | **102 Lỗi** | **12 P0-Critical \| 45 P1-High \| 32 P2-Medium \| 13 P3-Low** (`TR-AUD-001` .. `TR-AUD-102`). |
 
 ### 1.2 Bảng điểm 8 Trụ cột (Executive Scorecard — Thang 1–10)
 
 | # | Trụ cột Đánh giá | Điểm (/10) | Đánh giá Ngắn gọn Kèm Bằng chứng |
 | :-: | :--- | :-: | :--- |
-| 1 | **Rust / FFI Safety** | **5.5 / 10** | Tường lửa panic `ffi_guard` đạt 66/66 (`panic="unwind"`), `ShardedArena` chống UAF/double-free tốt (0 crash qua 12k+ torture), 0 `unsafe` trong kernels; nhưng bị kéo mạnh bởi **18/18 multi-buffer aliasing UB có hỏng dữ liệu thật** (`TR-AUD-001`), bypass `asReadOnlyBuffer()` (`TR-AUD-019`), `ABI_VERSION=1` không tăng (`TR-AUD-016`), và rò rỉ `±Inf/NaN`/tràn `i32` (`TR-AUD-024..028`). |
-| 2 | **Memory / Leak Hygiene** | **4.5 / 10** | Giới hạn LRU 8 MiB của `VoxelGrid`/`FFWorldCache` hoạt động chuẩn qua 20 chu kỳ single-thread (`-1.14 MiB` WS); nhưng lỗi nặng về rò rỉ đa luồng/off-heap: YACL/ConfigWatcher teardown ngoài Server thread làm rò ~2.6 MiB `ThreadLocal<PinnedDirectBuffer>` & lệch `+86.88 MiB` (`TR-AUD-002`), `DirectBufferPool` cạn 100% cap khi luồng thoát + 589 ngoại lệ (`TR-AUD-017`), bẫy non-pow2 `12288`/`5120` cấp phát mỗi lần A\* (`TR-AUD-018`), Rust TLS high-watermark & `HbmRadWorld` vô trần (`TR-AUD-020`), và 2 vòng giữ `WeakHashMap` value->key (`TR-AUD-040`). |
-| 3 | **Gameplay Parity** | **4.0 / 10** | Nhiều sai lệch hành vi nghiêm trọng đang **BẬT MẶC ĐỊNH**: mất 100% dữ liệu phóng xạ HBM khi save/unload/stop (`TR-AUD-008`), tường đất chặn phóng xạ/kính chì bị rò (`TR-AUD-009`), Create Chute hút ngược hỏng 100% (`TR-AUD-012`), entity tàng hình vĩnh viễn (`TR-AUD-004`), vô hiệu hóa Warden touch-aggro & giảm 50% lực đẩy (`TR-AUD-005`), chết vì rơi vào Create:Fluid Slime (`TR-AUD-050`), mất NBT máy HBM (`TR-AUD-042`), hỏng 3 đồng hồ DivineRPG (`TR-AUD-052`), tắt Weather2/SimpleClouds trong Burnt (`TR-AUD-053`), khóa cứng 1.0g Ad Astra (`TR-AUD-054`). |
+| 1 | **Rust / FFI Safety** | **5.5 / 10** | Tường lửa panic `ffi_guard` đạt 66/66 (`panic="unwind"`), `ShardedArena` chống UAF/double-free tốt (0 crash qua 12k+ torture & toàn bộ Mass-Scale S1–S5), 0 `unsafe` trong kernels; nhưng bị kéo mạnh bởi **18/18 multi-buffer aliasing UB có hỏng dữ liệu thật** (`TR-AUD-001`), bypass `asReadOnlyBuffer()` (`TR-AUD-019`), `ABI_VERSION=1` không tăng (`TR-AUD-016`), và rò rỉ `±Inf/NaN` (kể cả tại `dt=0.05` & bypass đồi 100 block ở Probe `5.3`, `TR-AUD-024..028`). |
+| 2 | **Memory / Leak Hygiene** | **4.0 / 10** | Giới hạn LRU 8 MiB của `VoxelGrid`/`FFWorldCache` hoạt động chuẩn qua 20 chu kỳ single-thread (`-1.14 MiB` WS); nhưng Vòng 2 chứng minh **100% S1 (9/9) & S5 (12/12) `FAIL (DIRECT_LEAK_OVERFLOW)`** (tới **`+46.9 MB/s`**, cạn `-XX:MaxDirectMemorySize=512m` trong ~10.9s) từ bẫy non-pow2 `12288`/`5120` (`TR-AUD-018`) cộng thêm tràn trần cap `1 MB` `pushInBuf` (`+21.4 MB/s`) & `512 KB` `DELTA_BUF` (`+768 KB/t`, `TR-AUD-101`), YACL/ConfigWatcher teardown ngoài Server thread lệch `+86.88 MiB` (`TR-AUD-002`), `DirectBufferPool` cạn 100% cap (`TR-AUD-017`), Rust TLS high-watermark (`TR-AUD-020`), và vòng giữ `WeakHashMap` (`TR-AUD-040`). |
+| 3 | **Gameplay Parity** | **3.5 / 10** | Dưới Supreme Law Vòng 2, **`21 / 23` dynamic runtime parity probes FAIL** và **`1 / 1` ASM static check FAIL** (`0 / 5` kịch bản đạt): mất 100% phóng xạ HBM (`1500 -> 0`, `TR-AUD-008`), tường đất chặn phóng xạ/kính chì rò (`TR-AUD-009`), Create Chute hút ngược hỏng (`STATIC-BYTECODE-5.4`, `TR-AUD-012`), entity tàng hình `19/19` tick (`TR-AUD-004`), `doPush=(0,0)` & đúng `0.500×` lực đẩy & `159`/`130` cramming hurts sai (`TR-AUD-005`), A\* đi trên KHÔNG KHÍ phía trên mặt nước (`voxel_grid.rs:988`, `TR-AUD-100`), nổ lồng nhau mất sạch `304 -> 0` (`TR-AUD-003`), chết vì Slime Create:Fluid (`TR-AUD-050`), mất NBT HBM (`TR-AUD-042`), hỏng đồng hồ DivineRPG (`TR-AUD-052`), tắt Weather2/SimpleClouds (`TR-AUD-053`), khóa 1.0g Ad Astra (`TR-AUD-054`). |
 | 4 | **Mod Compat Bytecode Health** | **8.5 / 10** | Xuất sắc về kỹ thuật tiêm Mixin: **91/91** Mixin xác minh ASM sạch 0 silent-skip trên 841 JARs (kể cả Rats 8.3.0 & 9.0.0), 100% dùng `@Inject`/`@WrapWithCondition` (0 `@Overwrite`/`@Redirect`), tránh sạch 24/24 lớp blacklist của `CreateAdvancedOptimization`. Trừ điểm do `"defaultRequire": 0` che giấu lỗi tương lai (`TR-AUD-062`), eager classload 5 lớp `.compat.*` trong `TickRust.java` (`TR-AUD-039`), và thiếu kiểm tra phương thức cho Rats (`TR-AUD-067`). |
-| 5 | **Ecosystem Safety** | **7.0 / 10** | Đạt chuẩn 6/6 Jasione 1.1.0, Dedicated Server 0 lỗi, stand-down chuẩn cho `Clumps`, `FluidLogged`, `CoO`, tương thích bytecode với ForgeRust/Lithium/ModernFix/Sodium/Krypton/ScalableLux. Trừ điểm do 4 xung đột gameplay thực tế: `ExplosionDdaMixin` vs Sable/Amendments/ZombieAwareness (`TR-AUD-006`), `ItemEntityMergeMixin` vs `GetItTogetherDrops` (`TR-AUD-033`), `LivingEntityLosMixin`/`SensingMixin` vs `ImprovedMobs` (`TR-AUD-032`), và `HbmRustRadiationBackend` không nhường `MUT RadiationTakeover` (`TR-AUD-008`). |
-| 6 | **Security / Exploit Resistance** | **4.5 / 10** | Chống crash JVM tốt, nhưng tồn tại các lỗ hổng phá hoại/dupe nghiêm trọng trên server multiplayer: vượt bảo vệ land-claim ở cả Core Explosion (`shouldBlockExplode`, `TR-AUD-006`) lẫn HBM VNT/MK5 (`Protection.gate`, `TR-AUD-010`/`011`), treo watchdog server 16.97M `getBlockState` (`TR-AUD-011`), lag-weapon làm nổ lò hạt nhân & miễn trừ GUI 64-block trong Governor (`TR-AUD-007`), dupe 200% năng lượng (`TR-AUD-028`, `TR-AUD-043`), `±Inf/NaN` trong PipesNPhysics (`TR-AUD-024`), miễn phí RF XNet (`TR-AUD-078`), và spam đĩa từ OP level 2 (`TR-AUD-065`). |
-| 7 | **Real JNI Performance ROI** | **4.0 / 10** | Khám phá lớn nhất của cuộc kiểm toán: `tickrust_native.dll` biên dịch chỉ ở mức SSE2 và gọi `api-ms-win-crt-math!floor`/`hypot` (`TR-AUD-013`), làm **7/9 Core JNI kernels chậm hơn Java 21 C2** (`TelemetryHdr` chậm `7.8x`, `CoreEntitySpatialEngine` tự đốt `648–736 ms` trên Spark so với `92–220 ms` Vanilla, `nativeHbmRadGet` chậm `~500x` do duyệt O(N) `memory_bytes()` ở `TR-AUD-021`), kèm 13 JNI exports chết (`TR-AUD-055`). Tuy nhiên, chỉ cần bật runtime AVX2 (`2.0x–2.66x`) và nâng cấp thuật toán (B5/B4) sẽ đảo chiều thành lãi lớn. |
-| 8 | **Test Coverage** | **5.0 / 10** | 40/40 Rust + 41/41 JUnit xanh, và `FluidCreateSableV101ParityTest` đối chiếu tốt với Pipes/Create thật; nhưng còn nhiều "bài test xanh giả": tự đối chiếu Rust với Java fallback của chính mình (`TR-AUD-085`), `ChaosStressSandboxTest` đóng gói sai ABI `flags = 0` (`TR-AUD-084`), `InstanceBytecodeCompatTest` bỏ lọt 9 lỗ hổng lớn (`TR-AUD-083`), ~25/45 module chưa có test, 0 test đa luồng/rò rỉ/aliasing/DLL-race, và chưa có kiểm thử chạy game thật. |
+| 5 | **Ecosystem Safety** | **6.5 / 10** | Đạt chuẩn 6/6 Jasione 1.1.0, Dedicated Server 0 lỗi, stand-down chuẩn cho `Clumps`, `FluidLogged`, `CoO`; tương thích bytecode với ForgeRust/ModernFix/Sodium/Krypton/ScalableLux. Trừ điểm do xung đột **Default-ON Lithium NeoForge `0.15.4`** gây hồi quy đo trực tiếp **`+2.532 ms` (`0.65×`)** ở `2k` Husks và **`+2.297 ms` (`0.74×`)** ở `5.7k` mixed (`TR-AUD-099`, với `mixin.ai.pathing=false` & `mixin.experimental=false` mặc định), cùng xung đột `ExplosionDdaMixin` vs Sable/Amendments/ZombieAwareness (`TR-AUD-006`), `ItemEntityMergeMixin` vs `GetItTogetherDrops` (`TR-AUD-033`), `LivingEntityLosMixin`/`SensingMixin` vs `ImprovedMobs` (`TR-AUD-032`), và `HbmRustRadiationBackend` vs `MUT` (`TR-AUD-008`). |
+| 6 | **Security / Exploit Resistance** | **4.5 / 10** | Chống crash JVM tốt, nhưng tồn tại các lỗ hổng phá hoại/dupe nghiêm trọng trên server multiplayer: vượt bảo vệ land-claim ở cả Core Explosion (`shouldBlockExplode`, `TR-AUD-006`) lẫn HBM VNT/MK5 (`Protection.gate`, `TR-AUD-010`/`011`), treo watchdog server 16.97M `getBlockState` (`TR-AUD-011`), lag-weapon làm nổ lò hạt nhân & Governor bỏ qua `14,660` tick coolant pump/piston ở Tier 4 (`TR-AUD-007`), dupe 200% năng lượng (`TR-AUD-028`, `TR-AUD-043`), `±Inf/NaN` & bypass đồi 100 block ở `dt=0.05` trong PipesNPhysics (`TR-AUD-024`), miễn phí RF XNet (`TR-AUD-078`), và spam đĩa từ OP level 2 (`TR-AUD-065`). |
+| 7 | **Real JNI Performance ROI** | **4.0 / 10** | Khám phá lớn nhất xuyên 2 vòng kiểm toán: `tickrust_native.dll` biên dịch chỉ ở mức SSE2 và gọi `api-ms-win-crt-math!floor`/`hypot` (`TR-AUD-013`), làm **7/9 Core JNI kernels chậm hơn Java 21 C2** (`TelemetryHdr` chậm `7.8x`, `CoreEntitySpatialEngine` tự đốt `648–736 ms` trên Spark & thua Vanilla `0.53×–0.86×` ở `2B`/`2B-World`, `LiveMixin` tracker chậm hơn Vanilla ở **9/12** cấu hình `0.20×–0.96×`, `nativeHbmRadGet` chậm `~500x` ở `TR-AUD-021`), kèm tranh chấp Rayon trên 4C/4T (`T=2` xấu **`2.63×` P99**, `T=4` chậm **`1.24×` mean**, `TR-AUD-102`) và 13 JNI exports chết (`TR-AUD-055`). Tuy nhiên, bật runtime AVX2 (`2.0x–2.66x`) và triển khai **Top 5 Core-First Proposals (`P1`–`P6`, đã được người dùng phê duyệt)** sẽ đảo chiều thành lãi lớn. |
+| 8 | **Test Coverage** | **5.0 / 10** | 40/40 Rust + 41/41 JUnit xanh, và `FluidCreateSableV101ParityTest` đối chiếu tốt với Pipes/Create thật; nhưng còn nhiều "bài test xanh giả": tự đối chiếu Rust với Java fallback của chính mình (`TR-AUD-085`), `ChaosStressSandboxTest` đóng gói sai ABI `flags = 0` (`TR-AUD-084`), `InstanceBytecodeCompatTest` bỏ lọt 9 lỗ hổng lớn (`TR-AUD-083`), ~25/45 module chưa có test, 0 test đa luồng/rò rỉ/aliasing/DLL-race/mass-scale, và chưa có kiểm thử chạy game thật. |
 
-> **Kết luận Khuyến nghị Phát hành:** **KHÔNG NÊN PHÁT HÀNH `v2.0.0` NGUYÊN TRẠNG** lên production/modpack công cộng trước khi hoàn tất **Milestone 0 (`v2.0.1` Hotfix)** để vá dứt điểm 12 lỗi `P0-Critical` và nhóm `P1-High` về bộ nhớ/an toàn/tương thích.
+> **Kết luận Khuyến nghị Phát hành:** **KHÔNG NÊN PHÁT HÀNH `v2.0.0` NGUYÊN TRẠNG** lên production/modpack công cộng (`0 / 5` kịch bản Mass-Scale đạt chuẩn Supreme Law; `21 / 23` dynamic parity probes FAIL; `100%` S1/S5 rò rỉ DirectByteBuffer). Bắt buộc hoàn tất **Milestone 0 (`v2.0.1` Hotfix — 56 mục)** để vá dứt điểm 12 lỗi `P0-Critical` và 37 `P1-High` an toàn/bộ nhớ/gameplay/Lithium trước khi tiến hành **Milestone 1 (`v2.1.0` — đã được người dùng PHÊ DUYỆT toàn bộ Top 5 Core-First Proposals `P1`–`P6`)**.
 
 ---
 
@@ -59,7 +62,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | 1 | `native/src/arena.rs` | `ISSUE` | `TR-AUD-056`, `TR-AUD-087` |
 | 2 | `native/src/ffi.rs` | `ISSUE` | `TR-AUD-001`, `TR-AUD-016`, `TR-AUD-019`, `TR-AUD-059` |
 | 3 | `native/src/lib.rs` | `ISSUE` | `TR-AUD-001`, `TR-AUD-016`, `TR-AUD-019`, `TR-AUD-021`, `TR-AUD-055`, `TR-AUD-057`, `TR-AUD-087` |
-| 4 | `native/src/pool.rs` | `ISSUE` | `TR-AUD-056` |
+| 4 | `native/src/pool.rs` | `ISSUE` | `TR-AUD-056`, `TR-AUD-102` |
 | 5 | `native/src/core/mod.rs` | `CLEAN` | — |
 | 6 | `native/src/core/astar.rs` | `ISSUE` | `TR-AUD-055`, `TR-AUD-058` |
 | 7 | `native/src/core/explosion.rs` | `ISSUE` | `TR-AUD-006`, `TR-AUD-013`, `TR-AUD-026`, `TR-AUD-091` |
@@ -68,7 +71,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | 10 | `native/src/core/spatial.rs` | `ISSUE` | `TR-AUD-005`, `TR-AUD-013`, `TR-AUD-020` |
 | 11 | `native/src/core/telemetry.rs` | `ISSUE` | `TR-AUD-013`, `TR-AUD-057` |
 | 12 | `native/src/core/tracker.rs` | `ISSUE` | `TR-AUD-029`, `TR-AUD-055`, `TR-AUD-058` |
-| 13 | `native/src/core/voxel_grid.rs` | `ISSUE` | `TR-AUD-013`, `TR-AUD-020`, `TR-AUD-022`, `TR-AUD-031`, `TR-AUD-089` |
+| 13 | `native/src/core/voxel_grid.rs` | `ISSUE` | `TR-AUD-013`, `TR-AUD-020`, `TR-AUD-022`, `TR-AUD-031`, `TR-AUD-089`, `TR-AUD-100` |
 | 14 | `native/src/compat/mod.rs` | `CLEAN` | — |
 | 15 | `native/src/compat/floodfill3d.rs` | `ISSUE` | `TR-AUD-026`, `TR-AUD-055`, `TR-AUD-058` |
 | 16 | `native/src/compat/flowing_fluids.rs` | `ISSUE` | `TR-AUD-020`, `TR-AUD-022`, `TR-AUD-023`, `TR-AUD-058`, `TR-AUD-089` |
@@ -93,41 +96,41 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | 30 | `api/TickRustMetricsSnapshot.java` | `CLEAN` | — |
 | 31 | `nativebridge/DirectBufferPool.java` | `ISSUE` | `TR-AUD-017` |
 | 32 | `nativebridge/NativeBridgeLoader.java` | `ISSUE` | `TR-AUD-014`, `TR-AUD-015`, `TR-AUD-016`, `TR-AUD-060` |
-| 33 | `nativebridge/PinnedDirectBuffer.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-003`, `TR-AUD-018`, `TR-AUD-020`, `TR-AUD-088` |
+| 33 | `nativebridge/PinnedDirectBuffer.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-003`, `TR-AUD-018`, `TR-AUD-020`, `TR-AUD-088`, `TR-AUD-101` |
 | 34 | `nativebridge/TickRustNative.java` | `ISSUE` | `TR-AUD-013`, `TR-AUD-016`, `TR-AUD-017`, `TR-AUD-055` |
-| 35 | `mixinplugin/TickRustMixinPlugin.java` | `ISSUE` | `TR-AUD-062`, `TR-AUD-067`, `TR-AUD-096` |
+| 35 | `mixinplugin/TickRustMixinPlugin.java` | `ISSUE` | `TR-AUD-062`, `TR-AUD-067`, `TR-AUD-096`, `TR-AUD-099` |
 
 ### 2.3 Core Engines & Core Mixins (`30` tệp Java: `13` Core + `17` Core Mixins)
 
 | # | Đường dẫn tương đối (`src/main/java/me/thanhtnt2/tickrust/...`) | Trạng thái | Mã lỗi liên kết (`TR-AUD-xxx`) |
 | :-: | :--- | :---: | :--- |
-| 36 | `core/CoreAStarEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-018`, `TR-AUD-031`, `TR-AUD-090` |
+| 36 | `core/CoreAStarEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-018`, `TR-AUD-031`, `TR-AUD-090`, `TR-AUD-100` |
 | 37 | `core/CoreBlockEntityClusterEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-013`, `TR-AUD-057`, `TR-AUD-064`, `TR-AUD-065` |
-| 38 | `core/CoreEntitySpatialEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-005`, `TR-AUD-013`, `TR-AUD-033`, `TR-AUD-040`, `TR-AUD-082`, `TR-AUD-090` |
+| 38 | `core/CoreEntitySpatialEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-005`, `TR-AUD-013`, `TR-AUD-033`, `TR-AUD-040`, `TR-AUD-082`, `TR-AUD-090`, `TR-AUD-099`, `TR-AUD-101` |
 | 39 | `core/CoreExperienceOrbAccess.java` | `CLEAN` | — |
 | 40 | `core/CoreExplosionDdaEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-003`, `TR-AUD-006`, `TR-AUD-013`, `TR-AUD-091` |
 | 41 | `core/CoreItemEntityAccess.java` | `CLEAN` | — |
 | 42 | `core/CoreMsptGovernor.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-007`, `TR-AUD-013`, `TR-AUD-035`, `TR-AUD-037`, `TR-AUD-066` |
 | 43 | `core/CorePotentialEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-013`, `TR-AUD-034` |
 | 44 | `core/CoreSymmetricLosCache.java` | `ISSUE` | `TR-AUD-032`, `TR-AUD-082` |
-| 45 | `core/CoreTrackerDiffEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-004`, `TR-AUD-029`, `TR-AUD-037`, `TR-AUD-055`, `TR-AUD-082` |
+| 45 | `core/CoreTrackerDiffEngine.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-004`, `TR-AUD-029`, `TR-AUD-037`, `TR-AUD-055`, `TR-AUD-082`, `TR-AUD-101` |
 | 46 | `core/CoreVoxelGridBridge.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-013`, `TR-AUD-022`, `TR-AUD-030`, `TR-AUD-031`, `TR-AUD-032`, `TR-AUD-063`, `TR-AUD-082` |
 | 47 | `core/GovernorSafetyAllowlist.java` | `ISSUE` | `TR-AUD-007`, `TR-AUD-066` |
 | 48 | `core/TickRustDiagnostics.java` | `ISSUE` | `TR-AUD-008`, `TR-AUD-065`, `TR-AUD-067` |
-| 49 | `mixin/core/ChunkMapTrackerMixin.java` | `ISSUE` | `TR-AUD-004` |
+| 49 | `mixin/core/ChunkMapTrackerMixin.java` | `ISSUE` | `TR-AUD-004`, `TR-AUD-099` |
 | 50 | `mixin/core/CollectingNeighborUpdaterMixin.java` | `ISSUE` | `TR-AUD-036` |
 | 51 | `mixin/core/CoreBlockEntityProfilerMixin.java` | `ISSUE` | `TR-AUD-064` |
 | 52 | `mixin/core/CoreLevelChunkSyncMixin.java` | `ISSUE` | `TR-AUD-062`, `TR-AUD-063` |
 | 53 | `mixin/core/ExperienceOrbMergeMixin.java` | `ISSUE` | `TR-AUD-033` |
-| 54 | `mixin/core/ExplosionDdaMixin.java` | `ISSUE` | `TR-AUD-006` |
+| 54 | `mixin/core/ExplosionDdaMixin.java` | `ISSUE` | `TR-AUD-006`, `TR-AUD-099` |
 | 55 | `mixin/core/GovernorBlockEntityMixin.java` | `ISSUE` | `TR-AUD-007` |
 | 56 | `mixin/core/GovernorEntityMixin.java` | `ISSUE` | `TR-AUD-007`, `TR-AUD-035` |
 | 57 | `mixin/core/ItemEntityMergeMixin.java` | `ISSUE` | `TR-AUD-033` |
-| 58 | `mixin/core/LevelTickBlockEntitiesClusterMixin.java` | `ISSUE` | `TR-AUD-064` |
-| 59 | `mixin/core/LivingEntityLosMixin.java` | `ISSUE` | `TR-AUD-032` |
-| 60 | `mixin/core/LivingEntityPushMixin.java` | `ISSUE` | `TR-AUD-005`, `TR-AUD-067` |
+| 58 | `mixin/core/LevelTickBlockEntitiesClusterMixin.java` | `ISSUE` | `TR-AUD-064`, `TR-AUD-099` |
+| 59 | `mixin/core/LivingEntityLosMixin.java` | `ISSUE` | `TR-AUD-032`, `TR-AUD-099` |
+| 60 | `mixin/core/LivingEntityPushMixin.java` | `ISSUE` | `TR-AUD-005`, `TR-AUD-067`, `TR-AUD-099` |
 | 61 | `mixin/core/NearestLivingEntitySensorMixin.java` | `ISSUE` | `TR-AUD-090` |
-| 62 | `mixin/core/PathFinderMixin.java` | `ISSUE` | `TR-AUD-031` |
+| 62 | `mixin/core/PathFinderMixin.java` | `ISSUE` | `TR-AUD-031`, `TR-AUD-100` |
 | 63 | `mixin/core/PotentialCalculatorMixin.java` | `ISSUE` | `TR-AUD-034` |
 | 64 | `mixin/core/SensingMixin.java` | `ISSUE` | `TR-AUD-032` |
 | 65 | `mixin/core/ServerEntityCoalesceMixin.java` | `ISSUE` | `TR-AUD-037` |
@@ -250,7 +253,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | :-: | :--- | :---: | :--- |
 | 173 | `config/GovernorProfile.java` | `CLEAN` | — |
 | 174 | `config/RuntimeFlags.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-014`, `TR-AUD-038`, `TR-AUD-096` |
-| 175 | `config/TickRustCommonConfig.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-061`, `TR-AUD-066`, `TR-AUD-096` |
+| 175 | `config/TickRustCommonConfig.java` | `ISSUE` | `TR-AUD-002`, `TR-AUD-061`, `TR-AUD-066`, `TR-AUD-096`, `TR-AUD-102` |
 | 176 | `config/TickRustLogLevel.java` | `CLEAN` | — |
 | 177 | `config/TickRustModuleId.java` | `ISSUE` | `TR-AUD-055` |
 | 178 | `config/TickRustStartupConfig.java` | `ISSUE` | `TR-AUD-061` |
@@ -270,7 +273,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | 187 | `config/tickrust-startup.toml` | `CLEAN` | — |
 | 188 | `gradle.properties` | `CLEAN` | — |
 | 189 | `native/Cargo.toml` | `ISSUE` | `TR-AUD-013` |
-| 190 | `README.md` | `ISSUE` | `TR-AUD-098` |
+| 190 | `README.md` | `ISSUE` | `TR-AUD-098`, `TR-AUD-102` |
 | 191 | `RULES.md` | `ISSUE` | `TR-AUD-098` |
 | 192 | `src/main/resources/assets/tickrust/lang/en_us.json` | `ISSUE` | `TR-AUD-008`, `TR-AUD-098` |
 | 193 | `src/main/resources/tickrust.mixins.json` | `ISSUE` | `TR-AUD-062` |
@@ -295,17 +298,17 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 
 ## 3. Danh sách toàn bộ Lỗi & Lỗ hổng (P0 -> P1 -> P2 -> P3)
 
-### 3.1 Bảng tổng hợp theo Mức độ & Phân hệ (Sau khử trùng lặp xuyên 8 Shards + `README.md`)
+### 3.1 Bảng tổng hợp theo Mức độ & Phân hệ (Sau khử trùng lặp Vòng 1 + Vòng 2 — 102 Lỗi)
 
 | Phân hệ (Subsystem) | P0-Critical | P1-High | P2-Medium | P3-Low | Tổng |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Rust Native / FFI / JNI / Loader / Off-Heap** | 3 | 17 | 6 | 3 | **29** |
-| **Core Vanilla 1.21.1 (`C1–C8`) & Governor** | 4 | 9 | 4 | 2 | **19** |
-| **Config / Lifecycle / Client UI / Ecosystem / MixinPlugin** | 0 | 2 | 3 | 1 | **6** |
+| **Rust Native / FFI / JNI / Loader / Off-Heap** | 3 | 18 | 7 | 3 | **31** |
+| **Core Vanilla 1.21.1 (`C1–C8`) & Governor** | 4 | 10 | 4 | 2 | **20** |
+| **Config / Lifecycle / Client UI / Ecosystem / MixinPlugin** | 0 | 3 | 3 | 1 | **7** |
 | **Heavy Compat (`HBM`, `NTM:Space`, `FlowingFluids`, `Pipes`, `Create`, `Sable`)** | 5 | 11 | 9 | 2 | **27** |
 | **Remaining Compat (`NR`, `AdPother`, `Smog`, `Industrial`, `World`, `Mobs`)** | 0 | 3 | 6 | 3 | **12** |
 | **Test Suite, Benchmarks & Documentation** | 0 | 0 | 3 | 2 | **5** |
-| **TỔNG CỘNG (Deduplicated `TR-AUD-001` .. `TR-AUD-098`)** | **12** | **42** | **31** | **13** | **98** |
+| **TỔNG CỘNG (Deduplicated `TR-AUD-001` .. `TR-AUD-102`)** | **12** | **45** | **32** | **13** | **102** |
 
 ---
 
@@ -365,6 +368,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   3. **Bằng chứng thực nghiệm (Chaos Scenario 2F):** Khi vụ nổ bên trong chạy đệ quy trên cùng luồng, `PinnedDirectBuffer.ensureCapacity` trả về **đúng cùng một đối tượng `ByteBuffer`**:
      - Ghi đè `IN_BUF` giữa chừng làm số block bị phá của vụ nổ ngoài **rơi âm thầm từ `117 -> 0`**.
      - Ghi đè `OUT_BUF` lúc đang đọc khiến tọa độ đóng gói `entry[10]` bị biến dạng từ **`0x040204 -> 0x060707`** (phá sai vị trí block!).
+     - **Xác nhận Vòng 2 (`audit_mass_scale_sim` Probe `4.2`):** Nổ lồng nhau trên cùng luồng (`R=8` ngoài + `R=4` trong) làm số khối phá của vụ nổ ngoài sụp từ **`expectedOuter = 304 -> reentrantOuter = 0`** (`corruptedDiff = 304`, mất sạch 100%).
 - **Ảnh hưởng:** Mất hoàn toàn sát thương nổ hoặc phá nhầm tọa độ block không liên quan khi có vụ nổ lồng nhau (dây chuyền TNT/modded bomb/Sable/HBM trigger).
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   Chuyển `PinnedDirectBuffer` sang mô hình mượn có kiểm soát `try (PinnedLease lease = pinned.acquire(bytes))` với cờ `boolean inUse`: nếu đã có người giữ trên cùng luồng (`inUse == true`), tự động cấp phát tạm từ `DirectBufferPool.acquire(bytes)` thay vì trả trùng `ByteBuffer`.
@@ -380,6 +384,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   1. **Stale Pre-Tick `posHash`:** `CoreTrackerDiffEngine.onLevelPreTick` băm vị trí người chơi **TRƯỚC KHI** người chơi di chuyển/dịch chuyển trong tick. Cuối tick, khi `ChunkMap.tick()` gọi `TrackedEntity.updatePlayers(list)`, `getPrecomputedPlayerHash` thấy `pCount == state.playerCount` (100% trường hợp Singleplayer và mọi lời gọi `list1` trên SMP!) nên trả về **mã băm cũ trước khi di chuyển**!
   2. **Sai bán kính hiển thị & thiếu 4 điều kiện Vanilla:** Vanilla `ChunkMap$TrackedEntity.updatePlayer` tính `Math.min(this.getEffectiveRange(), getPlayerViewDistance(player) * 16)` và kiểm tra `broadcastToPlayer(player)` (Spectator) + `isChunkTracked(player, cx, cz)`. `ChunkMapTrackerMixin:71-73` chỉ dùng `this.range ± 10` thô, bỏ qua cả 4 điều kiện trên!
   3. **Repro 100% Vanilla:** Singleplayer đặt Render Distance = 4 chunk (64 block), Zombie E (`range = 128`) đứng cách 65 block. Khi người chơi bước 0.2 block qua biên chunk để vào tầm 63 block, `ChunkMap.tick()` gọi `E.updatePlayers([P])` đúng 1 lần duy nhất lúc qua biên section -> `ChunkMapTrackerMixin` lấy `pHash` cũ (khớp `lastPlayerPosHash`) và thấy `63^2 < (128-10)^2` -> **`ci.cancel()`!** Vì Vanilla chỉ gọi `updatePlayers` khi qua ranh giới section, **Zombie E tàng hình vĩnh viễn trên client** (hoặc thành ghost không despawn khi đi ra xa) cho đến khi có ai vượt biên 16-block mới!
+  4. **Xác nhận Thực nghiệm Vòng 2 (`audit_mass_scale_sim` Scenario 3 & Probes `3.1`–`3.4`, reflection-free):** `ChunkMapTrackerMixin` gây **`ghostTicks = 19/19`** khi nạp chunk (`3.1`), **`desyncTicks = 19/19`** khi đổi view-distance (`3.2`) hoặc Spectator (`3.3`), và giữ **`preHash == postHash = true` -> `MixinSeen = true`** (vs `VanillaSeen = false`) khi người chơi teleport giữa tick (`3.4`). Nghiêm trọng hơn, **`LiveMixin` chậm hơn Vanilla ở 9 / 12 cấu hình `(E × P)`** (`0.20×–0.96×`; ví dụ `E=10,000 × P=20`: `2.051 ms` vs `1.969 ms` = `0.96×`) trong khi **không bao giờ gọi Rust `nativeCoreTrackerDiff`** (`audit_core_user_feedback` §3).
 - **Ảnh hưởng:** Mob, người chơi, đạn, xe cộ biến thành thực thể tàng hình hoặc bóng ma vĩnh viễn trên Singleplayer và Multiplayer tầm nhìn thấp (<8 chunk), khi cưỡi thú (passenger range), hoặc bật Spectator.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   Gỡ bỏ hoàn toàn nhánh `ci.cancel()` trong `ChunkMapTrackerMixin` (vốn Vanilla `ChunkMap.tick()` đã tự lọc theo sự kiện qua biên section rồi!), hoặc bắt buộc tính `effectiveRange = Math.min(this.getEffectiveRange(), chunkMap.getPlayerViewDistance(sp) * 16)`, chỉ băm vị trí trực tiếp trong `ChunkMap.tick()` (không dùng pre-tick hash), và không bao giờ bỏ qua khi `players != serverLevel.players()`, có đổi Spectator, hay thay đổi `isChunkTracked`.
@@ -401,6 +406,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   3. **Bỏ qua `Team.CollisionRule` (gây chết cramming sai luật):** Không kiểm tra `e.getTeam()` -> mob thuộc team `CollisionRule.NEVER` vẫn bị đẩy và chịu sát thương cramming chí mạng `6.0f`.
   4. **Loại trừ phương tiện (`!e.isVehicle()`, L470) & cắt cụt boss rộng `>10` block (`spatial.rs:398`):** Mob đi xuyên qua Thuyền/Minecart/Ngựa có người cưỡi không bị đẩy/cramming; boss/xe kích thước `> 10` block bị kẹp tối đa 5 ô (`min(cx0 + 4)`) nên mất va chạm phía xa.
   5. **Lệch 1 đơn vị Cramming (`L143`):** Vanilla dùng `list.size() > maxCram - 1` (cần 24 con khác); TickRust dùng `cram >= maxCram - 1` (gây sát thương sớm hơn 1 con ở mức 23!). Ngoài ra `rebuild()` chạy ở `LevelTickEvent.Pre` nên mob đã chết/teleport trong tick vẫn tiếp tục đẩy các mob tick sau.
+  6. **Xác nhận Thực nghiệm Vòng 2 (`audit_mass_scale_sim` Scenario 2 & Probes `2.1`–`2.5`, reflection-free):** Cả 5 phép đo động đều **`FAIL`**: `Warden`/`IronGolem` **`doPush = (0, 0)`** vs `(1, 1)` (`2.1`); vận tốc đẩy `dx = -0.027386` vs `-0.054772` (**đúng `0.500×`** — `2.2`); `Team.CollisionRule.NEVER` chịu **`159` cramHurts** vs `0` (`2.3`); `24` bò hợp lệ chịu **`130` hurts** vs `0` (`2.4`); `Horse+Skeleton` đẩy bystander `0.000000` vs `-0.054772` (`2.5`). Về hiệu năng: chuồng `1,000` cừu `5×5` (`2A`) vẫn `WARN (DEGRADED)` (`P95 = 69.959 ms`, `P99 = 109.158 ms`), còn trong game thật người dùng báo `28.2 -> 28.0 ms` (`1.01×`) vì `spatial.rs:34-174` vẫn chạy vòng `O(K^2)` trong 9 ô đặc + `12×N` `ucrtbase!floor`; ở `2C-Clustered-10k` sụp xuống **`103.676 ms` mean / `119.738 ms` P95 (`9.65 / 8.35 TPS`, `FAIL (TPS/STABILITY)`)**.
 - **Ảnh hưởng:** Phá vỡ cơ chế cốt lõi của Warden, Iron Golem, scoreboard teams, trang trại mob/entity cramming, và va chạm phương tiện/boss trên mọi thế giới có `>= 64` sinh vật.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   Không thay thế toán học `pushEntities()` bằng vector cộng dồn trước tick; chuyển sang dùng Pure Java 21 Spatial Hash (xem P6 / `TR-AUD-013`) chỉ làm **broadphase tìm danh sách láng giềng**, sau đó gọi đúng `this.doPush(neighbor)` (hoặc loại khỏi fast-path mọi lớp ghi đè `doPush`, mọi thực thể có `getTeam() != null`, vehicle/passenger, và AABB rộng `> 10` block), sửa điều kiện cramming thành `cram >= maxCram`, và áp đủ xung lực 2×.
@@ -418,6 +424,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   2. **Bỏ rơi NeoForge `ExplosionKnockbackEvent`:** `ExplosionDdaMixin:128-129` sao chép vòng lặp entity của Vanilla nhưng bỏ sót lời gọi `EventHooks.getExplosionKnockback(this.level, self, entity, vec31)`, làm hỏng mọi mod NeoForge đăng ký sự kiện này.
   3. **Phá vỡ Sable SubLevels, Amendments & ZombieAwareness:** Hủy `Explosion.explode()` tại `HEAD` (priority `1000`) bỏ qua `sable$redirectBlockExplosionResistance` (**làm tàu/vật thể Sable miễn nhiễm 100% với nổ phá khối**), bỏ qua `@WrapOperation` của `Amendments`, và tranh chấp thứ tự với `ZombieAwareness` (`MixinExplosion.hook` cùng priority `1000`).
   4. **Cưỡng ép tải chunk ẩn sau Obsidian & đường chết cho mọi vụ nổ Entity:** Dòng `112-132` quét hăm hở toàn bộ khối lập phương `(2*maxReach+1)^3` (tới `103,823` block!) gọi `level.getBlockState(cursor)` + `Optional<Float>` ngay cả khi vụ nổ bị bọc kín trong obsidian -> cưỡng ép load chunk chưa nạp; ngược lại dòng `59` từ chối `EntityBasedExplosionDamageCalculator` nên **100% TNT / Creeper / Wither / EndCrystal / Ghast không hề dùng C6**! Ngoài ra khối mod có kháng nổ `< -0.3f` bị mã hóa thành `< 0` và Rust hiểu nhầm là không khí (không thể phá hủy).
+  5. **Xác nhận Thực nghiệm Vòng 2 (`audit_mass_scale_sim` Scenario 4 & Probes `4.3`–`4.4`):** Đo trực tiếp `EntityCalc accepted = false` (**0% độ phủ TNT/Creeper/Wither/Ghast**), `calls shouldBlockExplode = false` (`4.3`), và nổ `R=8` trong hộp Obsidian kín gây **`15,312` lượt đọc chunk chưa nạp** vs `0` ở Vanilla (`4.4`). Ở quy mô lớn: `FAIL (TPS/STABILITY)` tại `R=4 × 1,000` (`621.40 ms` / `1.61 TPS`), `R=8 × 100` (`153.02 ms` / `6.54 TPS`), và `R=8 × 1,000` (`1,424.61 ms` / `0.70 TPS`).
 - **Ảnh hưởng:** Khai thác phá hoại khu vực claim (griefing), hỏng tàu Sable / Amendments / NeoForge event, và giật lag do tải chunk cưỡng ép.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   1. Thêm `EventHooks.getExplosionKnockback(...)` ở `ExplosionDdaMixin:128`, nâng `@Mixin(priority = 1100)`, và bỏ qua fast-path khi `sable` có SubLevel giao vùng nổ (hoặc khi `amendments` chỉnh sửa nổ).
@@ -445,6 +452,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   3. **2 Lỗ hổng Khai thác Multiplayer:**
      - **Vũ khí hóa Lag làm nổ lò đối phương:** Bất kỳ người chơi thường nào dựng máy gây lag trong bán kính `24` block quanh mình (`dSq <= closeSq` -> được bảo vệ Tier-0!) đẩy MSPT >48ms (`EMERGENCY`), ép Governor bóp hệ thống làm mát lò hạt nhân, radar ABM, và tháp pháo của **mọi người chơi khác**!
      - **Miễn trừ 64-block bằng GUI (`L169`):** `if (sp.containerMenu != sp.inventoryMenu && dSq <= 4096.0) return TIER_0_PROTECTED;` cho phép bất kỳ ai chỉ cần mở một Rương hoặc Bàn chế tạo rồi đứng AFK để miễn trừ toàn bộ vùng 128×128×128 block khỏi Governor.
+  4. **Xác nhận Thực nghiệm Vòng 2 (`audit_mass_scale_sim` Probe `5.1` & Scenario 5 Tier 2/4):** Ở trạng thái `EMERGENCY (1/4)`: `RBMK = true`, nhưng **`HbmCoolantPump = false`, `MekFluidPipe = false`, `CreatePump = false`, `Piston = false (45/60 skips)`, `TamedWolf = TIER_3 (45/60 skips)`, `ElderGuardian = TIER_2 (45/60 skips)`**. Trong mô phỏng tổng hợp: ngay cả ở **Tier 2 (`20.00 TPS`)**, `Gov-AGG` vẫn bỏ qua **`520` tick coolant pump/piston**; ở **Tier 4 (25 tick)**, `Gov-BAL` bỏ qua **`14,660`** và `Gov-AGG` bỏ qua **`10,428` tick coolant pump/piston**!
 - **Ảnh hưởng:** Phá hủy căn cứ/nổ lò hạt nhân trên server công nghiệp, làm hỏng máy redstone/Create Train, và bị lợi dụng để griefing trong multiplayer.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   1. Bổ sung ngay toàn bộ danh sách phụ trợ lò phản ứng/ống/bơm/pylon/AMS/hỗ trợ sự sống/piston/beacon/conduit/thú cưng đã thuần hóa/Create train/minecart/boss mod vào Tier-0 (hoặc đảo ngược sang mô hình opt-in chỉ bóp các BE/Entity thực sự an toàn).
@@ -467,6 +475,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   3. **Gọi ngược `install()` lúc tắt server (`HbmCompatBootstrap.java:33`):** `TickRust.onServerStopping()` (`L207`) gọi `HbmCompatBootstrap.onServerStopping()` — hàm này lại gọi **`HbmRustRadiationBackend.install()`** thay vì `uninstallAndFlush()`! Ngay sau đó `TickRust.java:214` gọi `TickRustNative.shutdownAllSafe()` xóa sổ mọi Rust arena trước khi chunk kịp lưu -> **100% phóng xạ toàn thế giới bốc hơi sau mỗi lần restart server!**
   4. **Cắt cụt âm thầm ở 4096 section & lỗi ghi tâm `(8,8,8)`:** `flushToVanilla()`/`forEachChunkMax()` cấp phát cứng buffer `4096` phần tử; nếu có `> 4096` section hoạt động, Rust trả về `ERR_OUTPUT_CAPACITY (-4)` và Java vòng lặp `0 < -4` bỏ rơi toàn bộ dữ liệu! Hơn nữa, `flushToVanilla` chỉ ghi `max_density` vào đúng block tâm `(8,8,8)` (thất bại nếu tâm là tường đặc, mất toàn bộ đa khoang hầm trú ẩn) và kẹp trần `RAD_MAX = 200_000.0` (so với `Double.MAX_VALUE / 2` của HBM).
   5. **Không nhường quyền cho `MyUniversalTweaks RadiationTakeover`:** Dù `TickRustDiagnostics` và `en_us.json:128` khẳng định tự đứng xuống khi MUT bật `RadiationTakeover`, `HbmRustRadiationBackend` không bao giờ kiểm tra `isMutRadiationTakeoverActive()`, vẫn đăng ký backend, tạo arena, và chạy `nativeHbmRadStepTick` mỗi tick.
+  6. **Xác nhận Thực nghiệm Vòng 2 (`audit_mass_scale_sim` Probe `5.2`):** Nạp `radBefore = 1500.0` -> sau chunk unload/reload tụt thẳng về **`afterChunkUnloadReload = 0.0`** -> sau `onServerStopping` + `nativeShutdownAll(freed=1)` còn **`0.0`** (**mất 100%**).
 - **Ảnh hưởng:** Phá vỡ hoàn toàn cơ chế lưu trữ phóng xạ dài hạn của HBM Continuum (mất 100% dữ liệu khi lưu/unload/tắt máy) và lãng phí CPU/RAM khi chạy cùng MUT.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   1. Đổi `HbmCompatBootstrap.onServerStopping()` thành gọi `HbmRustRadiationBackend.uninstallAndFlush()` trước `TickRustNative.shutdownAllSafe()`.
@@ -534,10 +543,10 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 - **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
   1. Trong Create 6.0.10, trường `canPickUpItems` được gán bằng `this.canDirectlyInsert()` (chỉ điều khiển việc item rơi từ **trên xuống**). Bytecode của `canDirectlyInsert()` **trả về `false` một cách rõ ràng mỗi khi `getItemMotion() > 0 && getInputChutes().isEmpty()`** (tức là mọi ống Chute hút ngược bằng Encased Fan thổi lên!).
   2. Phương thức `findEntities(float itemMotion)` của Create chính là logic hút item từ bên dưới lên khi luồng khí thổi ngược (`itemMotion > 0`).
-  3. `ChuteBlockEntityMixin.java:26` viết: `if (!this.canPickUpItems || (this.item != null && !this.item.isEmpty())) { ci.cancel(); }` -> với mọi Chute hút lên, `!this.canPickUpItems` luôn là **`true`** -> **`findEntities` bị hủy 100% mọi lúc!**
+  3. `ChuteBlockEntityMixin.java:26` viết: `if (!this.canPickUpItems || (this.item != null && !this.item.isEmpty())) { ci.cancel(); }` -> với mọi Chute hút lên, `!this.canPickUpItems` luôn là **`true`** -> **`findEntities` bị hủy 100% mọi lúc!** *(Xác nhận Vòng 2 `[STATIC-BYTECODE-5.4]` qua `org.objectweb.asm.ClassReader` trên `create-1.21.1-6.0.10.jar` & `tickrust-2.0.0.jar`: `Create.findEntities` đọc `bottomPullDistance = true`; `ChuteBlockEntityMixin` đọc `bottomPullDistance = false` và kiểm tra `canPickUpItems = true` -> **`FAIL (STATIC BYTECODE VERIFIED)`**.)*
 - **Ảnh hưởng:** Phá hỏng 100% hệ thống ống Chute hút item ngược của Create (một cơ chế nền tảng trong mọi nhà máy Create).
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
-  Xóa điều kiện `!this.canPickUpItems` khỏi `ChuteBlockEntityMixin.java:26` — chỉ hủy khi `this.item != null && !this.item.isEmpty()` (hoặc chỉ kiểm tra `!this.canPickUpItems` khi `itemMotion <= 0.0f`).
+  **Xóa bỏ hoàn toàn `ChuteBlockEntityMixin.java`** (gỡ khỏi `src/`, `tickrust.mixins.json`, và `TickRustMixinPlugin`, đồng bộ với `plan_v21_blueprint.md`): dịch ngược `javap -p -c` trên `create-1.21.1-6.0.10.jar` (`ChuteBlockEntity#findEntities(F)V`, `bc 0..42`) chứng minh Create đã tự thực thi chính xác 2 câu lệnh thoát sớm `if (this.bottomPullDistance <= 0.0f && !this.getItem().isEmpty()) return; if (itemMotion <= 0.0f || this.level == null || this.level.isClientSide) return;` — việc hủy khi `!this.item.isEmpty()` mà không kiểm tra `bottomPullDistance <= 0.0f` vẫn làm hỏng chute hút lên có `bottomPullDistance > 0.0f`, còn nếu bổ sung đủ guard `bottomPullDistance <= 0.0f` thì hoàn toàn trùng lặp với `bc 0..42` của Create (ưu tiên xóa hẳn Mixin dư thừa).
 
 ---
 
@@ -630,6 +639,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   `PinnedDirectBuffer.ensureCapacity(minBytes)` tính `int target = nextPowerOfTwo(Math.max(4096, minBytes));` rồi kiểm tra `if (target > maxCapacityBytes)` -> cấp phát **một `ByteBuffer.allocateDirect(minBytes)` mới dùng 1 lần (KHÔNG lưu vào `this.buffer`!)**.
   - `CoreAStarEngine.OUT_BUF` có `maxCapacityBytes = 12,288` (`1024 * 12`) và mỗi lần gọi A\* xin đúng `12,288` bytes -> `nextPowerOfTwo(12288) = 16,384 > 12,288` -> **`pinnedCap = 0`, `b1 == b2` là `false`!** TickRust cấp phát một **`DirectByteBuffer` off-heap 12 KiB mới trên MỌI LẦN TÌM ĐƯỜNG A\***!
   - Tương tự, `FFRustWorldBridge.patchBuf` có `maxCapacityBytes = 5,120` (`256 * 20`); mọi lô vá `n > 204` (`> 4,080 B`) tính `nextPowerOfTwo = 8,192 > 5,120` -> cấp phát off-heap mới liên tục!
+  - **Xác nhận Mass-Scale Vòng 2 (`audit_mass_scale_sim` Probe `1.1`, S1 & S5):** Đo trực tiếp `200` lời gọi A\* rò **`+201` DirectByteBuffers (`+2.35 MB`)**; trong `1B` (`2,000` Husks), rò **`+7,000` buffer / `+82.03 MB` trong 35 tick = `+46.9 MB/s`** (làm cạn `-XX:MaxDirectMemorySize=512m` chỉ sau **~10.9 giây** nếu không có Full-GC cứu!). Lỗi này một mình khiến **TOÀN BỘ 9/9 trường hợp Scenario 1** và **TOÀN BỘ 12/12 cấu hình Scenario 5** (ví dụ Tier 4: `+35.16 MB` = **`+28.13 MB/s`**) đều **`FAIL (DIRECT_LEAK_OVERFLOW)`** dưới Supreme Law!
 - **Ảnh hưởng:** Phá hủy hoàn toàn cam kết "Zero-Alloc Pinned Off-Heap Buffer" của C1 A\* và FlowingFluids, tạo áp lực cấp phát & thu dọn `DirectByteBuffer` (PhantomReference/Cleaner) liên tục trên 8 GB RAM.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   Trong constructor `PinnedDirectBuffer(int maxCapacityBytes)`, tự làm tròn lên lũy thừa 2 (`this.maxCapacityBytes = nextPowerOfTwo(Math.max(4096, maxCapacityBytes))`) hoặc kẹp `int target = Math.min(maxCapacityBytes, nextPowerOfTwo(...))` khi `minBytes <= maxCapacityBytes`.
@@ -714,7 +724,9 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 - **Evidence / Corroboration:** Xác nhận 3 chiều từ `audit_p1_p2_rust [P1-15]`, `audit_p4a_compat_heavy [P1-12]`, và tái hiện trực tiếp trong `audit_sandbox_chaos [CHAOS-P1-05]` (Scenario 4).
 - **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
   1. `pipes_solver.rs:779-784` chỉ kiểm tra `is_finite()` trên mảng **`heads[]`**, **hoàn toàn bỏ qua `flows[]` và `net_inflow[]`**!
-  2. **Bằng chứng Chaos S4:** Nạp `n=2, m=1, dt=1e200, cap=1e200, cond=1.0, emf=1e200` -> `heads` vẫn hữu hạn (`[-3.33e199, +3.33e199]`), nhưng `net_inflow = q * dt` tràn thành **`[-Infinity, +Infinity]`** (và cộng 2 nhánh `±Inf` tại ngã ba sinh ra **`NaN`**), Rust vẫn trả về **`Ok(2)`**!
+  2. **Bằng chứng Chaos S4 & Mass-Scale Probe `5.3`:**
+     - *Chaos S4 (`dt=1e200`):* `heads` vẫn hữu hạn (`[-3.33e199, +3.33e199]`), nhưng `net_inflow = q * dt` tràn thành **`[-Infinity, +Infinity]`** (cộng 2 nhánh `±Inf` sinh `NaN`), Rust vẫn trả **`Ok(2)`**!
+     - *Mass-Scale Probe `5.3` (ở đúng bước tick chuẩn **`dt = 0.05`**):* **Exploit A** (`res != null = true`, `h0 = 1.47e+308`) làm rò **`flow0 = Infinity`**, **`netInflow0 = -Infinity`**; **Exploit B** (`crestH = 100`, `crestPos/crestFloor/primeAllowance = NaN`) trả `res != null = true` với **`crestBlocked = false`** — **`NaN` xuyên thủng hoàn toàn ngọn đồi cao 100 block!**
   3. Ngoài ra `L659` không từ chối `cap < 0.0` (phá đường chéo dương và nhánh cắt tỉa `comp_cap`) hay `floor.is_nan()`/`ceil.is_nan()`, và `L684` bỏ qua kiểm tra finiteness của `crest_floor`, `crest_pos`, `prime_allowance`. Phía Java (`PipesSolverBridge:80-106`) đóng gói thẳng `heads`/`flows`/`netInflow` vào `NetworkSolver.Result` với 0 kiểm tra `Double.isFinite`.
 - **Ảnh hưởng:** Rò rỉ `±Infinity` / `NaN` vào thể tích chất lỏng của `PipesNPhysics` -> dupe chất lỏng vô hạn hoặc làm kẹt vĩnh viễn mạng ống/chunk.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
@@ -814,7 +826,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
   3. **Bỏ qua NeoForge `IBlockExtension.getBlockPathType` & `isBurning`, và `Mob.getMaxFallDistance()`:** Mã hóa cứng rơi tối đa `1..=3` block (`voxel_grid.rs:685`) bất chấp máu/loài mob -> mob yếu máu hoặc mod mob có `maxFallDistance < 3` tự nhảy vực chết.
   4. **Lệch 1 đơn vị Hitbox (`L62`):** Cho phép `bbWidth == 1.0f` (Vanilla rộng 2 ô) và `bbHeight == 2.05f` (Vanilla cao 3 ô) chạy trên hành lang 1×2 -> mob kẹt cứng trong tường!
   5. **Thiếu `accuracy` & Partial Path -> Chạy A\* gấp đôi (Double-Work):** `voxel_grid.rs:569,810` trả `-1` nếu không chạm đúng đích `(dx_t, dy_t, dz_t)` thay vì trả đường đi gần nhất (`best_h`) như Vanilla -> mọi đích không tới được hoặc `accuracy >= 1` (dân làng tìm giường/bàn nghề) đều tốn trọn 1 lượt Rust A\* (tải tới 16 section!) **VÀ SAU ĐÓ** rơi về chạy lại trọn 1 lượt Vanilla Java `PathFinder`! (Spark `aq3DM173ln` chứng minh ~97% thời gian `PathFinder` vẫn rơi về Vanilla!)
-  6. Ngoài ra: dùng `mob.blockPosition()` thay `WalkNodeEvaluator.getStart()`, luôn gán `Node.type = WALKABLE` kể cả dưới nước, và dùng khoảng cách Chebyshev thay Manhattan cho `accuracy`.
+  6. Ngoài ra: dùng `mob.blockPosition()` thay `WalkNodeEvaluator.getStart()`, luôn gán `Node.type = WALKABLE` kể cả dưới nước, và dùng khoảng cách Chebyshev thay Manhattan cho `accuracy`. *(Xác nhận Thực nghiệm Vòng 2 — `audit_mass_scale_sim` Probes `1.3`, `1.5`, `1.6/1.7` & `1D-10k`: Probe `1.3` đi sát mép dung nham **`adjLava = 9`** vs `0` ở Vanilla; Probe `1.5` mob máu yếu `maxFallDistance = 1` vẫn **`canReach = true`** nhảy vực chết 3 block; Probes `1.6/1.7` hộp kẹt & Cửa/Hàng rào/Slab đều trả `null` đẩy `1B-fb` tụt còn `1.24×`; ở `1D-10k` [1,000 path/tick] vẫn **`FAIL (TPS/STABILITY)`** với `102.048 ms` mean / `149.685 ms` P95 = `9.80 / 6.68 TPS`. Xem thêm lỗi đi trên không khí mặt nước & ngưỡng `FOLLOW_RANGE` tại **`TR-AUD-100`**.)*
 - **Ảnh hưởng:** Hỏng hàng rào ray/mob farm, mob lao vào dung nham/vực/kẹt tường, và đốt gấp đôi CPU trên các đích bị chắn.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   Phân loại `BaseRailBlock`, `FENCES`, `WALLS`, `TRAPDOORS`, `CAMPFIRES`, `getBlockPathType != null`, `isBurning` thành `VOXEL_NON_FULL_FALLBACK`/`VOXEL_DANGER`; siết ngưỡng `bbWidth < 1.0f && bbHeight < 2.0f`; truyền `accuracy` (Manhattan) + `maxFallDistance` vào Rust; trả partial best-effort path; và nâng cấp lên Flat-Window Bidirectional A\* (Đề xuất P2).
@@ -848,7 +860,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 - **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
   1. **Sụp đổ topo hình sao trên stack bằng nhau (hiệu suất 1/99!):** Rust xuất các cặp `(0, 1), (0, 2), ..., (0, 63)` chung `dst = 0`. Khi 64 item đơn (`count = 1`) rớt ra, cặp đầu `(0, 1)` gọi `dst.tryToMerge(src)`: vì `src.count (1) < dst.count (1)` là `false`, Vanilla gộp `item[0]` VÀO `item[1]` rồi **xóa `item[0]` (`discard()`)**! Toàn bộ 62 cặp còn lại `(0, 2)..(0, 63)` thấy `dst.isRemoved() == true` nên bị hủy bỏ, trong khi `item[1]` lại bị đưa vào `handledItemIds` nên bị chặn luôn `mergeWithNeighbours()` Vanilla!
   2. **Ép gộp lớp con mod & chunk không tick:** Kiểm tra `e instanceof ItemEntity` / `ExperienceOrb` bắt nhầm cả item phóng xạ/nổ/quest của mod và chạy ở `LevelTickEvent.Pre` trước `tick()` của chúng; duyệt `level.getAllEntities()` không kiểm tra `isPositionEntityTicking()` -> gộp cả item ở chunk đóng băng ngoài biên.
-  3. **Bỏ qua hoàn toàn `GetItTogetherDrops` trên cả 3 modpack:** `CoreEntitySpatialEngine` chỉ đọc bán kính của `ServerCore`, bỏ qua hoàn toàn `GetItTogetherDropsConfig.radius`/`checkY` và các tag `IGNORED`/`DO_NOT_COMBINE` -> ép gộp cả vật phẩm cấm gộp!
+  3. **Bỏ qua hoàn toàn `GetItTogetherDrops` trên cả 3 modpack:** `CoreEntitySpatialEngine` chỉ đọc bán kính của `ServerCore`, bỏ qua hoàn toàn `GetItTogetherDropsConfig.radius`/`checkY` và các tag `IGNORED`/`DO_NOT_COMBINE` -> ép gộp cả vật phẩm cấm gộp! *(Xác nhận Vòng 2 — `audit_mass_scale_sim` Probe `2.6`: thả `64 × 1` kim cương cùng cỡ + 2 item đổi tên `DataComponents`, Vanilla còn `aliveStacks = 1`, nhưng TickRust để lại **`aliveStacks = 63`**, `handledSkipped = 1` -> `FAIL`!)*
 - **Ảnh hưởng:** Gộp vật phẩm farm rơi gần như vô tác dụng trên các stack cùng cỡ, phá hỏng quy tắc `GetItTogetherDrops` và lớp con `ItemEntity` của mod.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   Đứng xuống (`standDownIfModLoaded = "getittogetherdrops"`) tương tự `Clumps` (hoặc phản chiếu config/tag của nó); theo dõi đại diện còn sống `clusterHead[dstIdx] = srcIdx` khi `dst` bị `discard()`; và giới hạn chặt `e.getClass() == ItemEntity.class` + `isPositionEntityTicking()`.
@@ -907,7 +919,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 - **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
   1. **Rơi gói dừng vận tốc bằng 0 (`ClientboundSetEntityMotionPacket(0,0,0)`):** Khi thực thể đang di chuyển đột ngột dừng lại, `vel^2 == 0 < 0.0025` (`L117`) -> `ServerEntityCoalesceMixin` hủy `sendChanges()` -> client không nhận gói dừng và tiếp tục ngoại suy thực thể trượt xuyên tường!
   2. **Bỏ lỡ dịch chuyển không vận tốc, Sable SubLevels & Camera Spectator:** Thực thể di chuyển bằng `setPos`/`moveTo` không gán `deltaMovement` (Create contraption xoay, tên lửa HBM không kế thừa `Projectile`, thực thể đứng trên Sable SubLevel >48 block) bị nuốt gói đồng bộ (đồng thời bỏ qua mixin sticking/rotation của Sable trên `ServerEntity.sendChanges`); `teleportDelay` không tăng khi bị hủy; và khoảng cách kiểm tra dùng `sp.getX/Z` bỏ qua `sp.getCamera()` khi Spectator đang xem qua thực thể ở xa.
-  3. **Tự tắt âm thầm khi `telemetryEnabled == false`:** Khi tắt telemetry và Governor OFF (mặc định), `CoreMsptGovernor.onServerTickPre:66` đặt `tickStartNs = 0L`, giữ `currentEwmaMspt() == 0.0` vĩnh viễn -> vô hiệu hóa toàn bộ coalescing ngay cả ở 100ms MSPT.
+  3. **Tự tắt âm thầm khi `telemetryEnabled == false`:** Khi tắt telemetry và Governor OFF (mặc định), `CoreMsptGovernor.onServerTickPre:66` đặt `tickStartNs = 0L`, giữ `currentEwmaMspt() == 0.0` vĩnh viễn -> vô hiệu hóa toàn bộ coalescing ngay cả ở 100ms MSPT. *(Xác nhận Vòng 2 — `audit_mass_scale_sim` Probe `3.5`: khi `ewma >= 32 ms`, `Projectile` trả `false` đúng, nhưng **`FarMob(0.98 b/s) = true`** và **`FarMobStop(v=0) = true`** làm rơi gói dừng hẳn -> `FAIL`!)*
 - **Ảnh hưởng:** Thực thể trượt xuyên tường, lệch vị trí trên tàu Sable/Create ở xa, giật hình khi dùng Spectator camera.
 - **Bản thiết kế vá tối thiểu (Fix Blueprint):**
   `@Shadow` `lastSentMovement` và `positionCodec` để không bao giờ coalesce nếu `deltaMovement.distanceToSqr(lastSentMovement) > 1e-7` hoặc `positionCodec.delta(...) >= 7.629e-6`; kiểm tra `sp.getCamera()`; bỏ qua nếu đang theo dõi bởi Sable SubLevel; và duy trì EWMA MSPT nhẹ độc lập với `telemetryEnabled`.
@@ -1307,7 +1319,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 - **`TR-AUD-085` | `P2-Medium` | `Test Suite Systemic Gaps`**
   - **File:Line & Symbol:** `src/test/java/me/thanhtnt2/tickrust/sandbox/{CoreKernelsParityTest, CoreV2EngineParityTest, ChaosStressSandboxTest, HbmCompatParityTest, NtmSpaceCompatParityTest, Tier1CompatParityTest, Tier23CompatParityTest, NativeFoundationTest, FluidCreateSableV101ParityTest}.java`.
   - **Trace / Repro:** (1) Hầu hết bài test parity chỉ so sánh Rust của TickRust với Java fallback do chính TickRust viết (tự-parity vòng tròn — chỉ duy nhất `FluidCreateSableV101ParityTest` đối chiếu PipesNPhysics 3.4.0 & Create 6.0.10 thật!). (2) Đầu vào quá đơn giản: A\* chỉ test kernel v1 phẳng `12×3×12`, LOS chỉ bắn 1 tia thẳng ngang không chéo/âm, `trueDisableProof` chỉ đếm một lambda giả. (3) **~25 / 45 module có 0 unit test** (bao gồm `FFTickFastPath` 921 LOC, `FFFluidCaches` 532 LOC, `CollectingNeighborUpdaterMixin`, `ChunkMapTrackerMixin`, toàn bộ World/Mobs/Industrial compat caches). (4) **0 bài test** cho rò rỉ đa thế giới GC, đa luồng/re-entrancy, aliasing UB, hay đua khóa DLL Windows.
-  - **Ảnh hưởng:** Toàn bộ 12 lỗi P0 và 42 lỗi P1 trong báo cáo này đã lọt qua 41/41 JUnit test xanh!
+  - **Ảnh hưởng:** Toàn bộ 12 lỗi P0 và 45 lỗi P1 trong báo cáo này đã lọt qua 41/41 JUnit test xanh!
   - **Fix Blueprint:** Triển khai danh sách bài test ưu tiên `T-01`..`T-14` tại Mục 6.
 
 ---
@@ -1346,7 +1358,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 
 - **`TR-AUD-091` | `P3-Low` | `Core Minor Precision, Bench & Unload Log`**
   - **File:Line & Symbol:** `CoreExplosionDdaEngine.java:62,66,80,105-108` + `native/src/core/explosion.rs:27-29,111`; `TickRustCommand.java:200-213`; `TickRust.java:208-213`.
-  - **Trace / Repro:** (1) `CoreExplosionDdaEngine` cho phép `radius <= 16.0f` nhưng `MAX_DIM = 48` thực tế cắt âm thầm ở `~12.1f`; Rust tính hướng tia bằng `f64` và bước `0.3f64` thay vì `float` và `(double) 0.3F` của Vanilla (lệch hiếm 1 block ở mép); `level.random` bị tiêu thụ 1,352 lần trước khi biết native có thành công hay không. (2) `/tickrust bench` chế độ Java chạy vòng `sum += (i+1)` bị C2 JIT gập hằng số thành `0 µs`, làm sai lệch so sánh A/B. (3) `TickRust.onServerStopping` nuốt `Throwable` của `UNLOAD_HOOKS` không ghi log kể cả ở chế độ `DEBUG`.
+  - **Trace / Repro:** (1) `CoreExplosionDdaEngine` cho phép `radius <= 16.0f` nhưng `MAX_DIM = 48` thực tế cắt âm thầm ở `~12.11f` *(xác nhận Vòng 2 Probe `4.5`: `R=12.0` chấp nhận `606` blocks, còn `R=13.0` và `R=16.0` đều bị từ chối `false`)*; Rust tính hướng tia bằng `f64` và bước `0.3f64` thay vì `float` và `(double) 0.3F` của Vanilla (lệch hiếm 1 block ở mép); `level.random` bị tiêu thụ 1,352 lần trước khi biết native có thành công hay không. (2) `/tickrust bench` chế độ Java chạy vòng `sum += (i+1)` bị C2 JIT gập hằng số thành `0 µs`, làm sai lệch so sánh A/B. (3) `TickRust.onServerStopping` nuốt `Throwable` của `UNLOAD_HOOKS` không ghi log kể cả ở chế độ `DEBUG`.
   - **Ảnh hưởng:** Sai số mép nhỏ, số liệu `/tickrust bench` không phản ánh thực tế, khó debug lỗi unload hook.
   - **Fix Blueprint:** Đồng bộ phép tính `f32`/`0.3f32 as f64` trong `explosion.rs`; dùng biến `volatile` sink trong `/tickrust bench`; ghi log cảnh báo khi `isLogDebug()` trong `UNLOAD_HOOKS`.
 
@@ -1394,6 +1406,89 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 
 ---
 
+### 3.6 Bổ sung Tái Kiểm toán Vòng 2 (Round 2 Additions — `TR-AUD-099` .. `TR-AUD-102`)
+
+*(Giữ nguyên toàn bộ mã `TR-AUD-001` .. `TR-AUD-098` của Vòng 1 để đảm bảo tham chiếu chéo bất biến với bản kế hoạch triển khai; 4 phát hiện riêng biệt mới được xác minh thực nghiệm trong Vòng 2 được gắn mã nối tiếp `TR-AUD-099` .. `TR-AUD-102` theo thứ tự giảm dần `P1-High -> P2-Medium`.)*
+
+---
+
+#### `TR-AUD-099` | `P1-High` | `Ecosystem / Lithium 0.15.4 Coexistence`
+- **File:Line & Symbol:**
+  - `src/main/java/me/thanhtnt2/tickrust/mixinplugin/TickRustMixinPlugin.java`
+  - `src/main/java/me/thanhtnt2/tickrust/core/CoreEntitySpatialEngine.java:454` (`rebuild` -> `level.getAllEntities()`)
+  - `src/main/java/me/thanhtnt2/tickrust/mixin/core/{LivingEntityPushMixin,LivingEntityLosMixin,ExplosionDdaMixin,LevelTickBlockEntitiesClusterMixin,ChunkMapTrackerMixin}.java`
+- **Evidence / Corroboration:** Xác nhận kép bằng dịch ngược bytecode `javap -p -c` trên `lithium-neoforge-0.15.4+mc1.21.1.jar` + `lithium-mixin-config-default.properties` (`audit_core_user_feedback.md` §2.2) và đo thực nghiệm không reflection trong `audit_mass_scale_sim.md` (Rev 2, Scenario `2B` & `2B-World`).
+- **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
+  1. **Phân định chính xác cấu hình mặc định của Lithium NeoForge `0.15.4+mc1.21.1` (đã xác minh `javap -c` trên `LithiumConfig.getEffectiveOptionForMixin` `bc 54..64` & `Option.isEnabledRecursive` `bc 0..32`):**
+     - **Mặc định TẮT (`false`):** `mixin.ai.pathing=false` (`BlockStatePathingCache`/`WalkNodeEvaluatorMixin`/`PathNodeCache`) và `mixin.experimental=false` (ngắt mạch tắt toàn bộ nhánh `mixin.experimental.*`, bao gồm `mixin.experimental.entity.item_entity_merging` / `ItemEntityList`) trừ khi người dùng bật thủ công. **KHÔNG được đứng xuống mù quáng `PathFinderMixin`/`ItemEntityMergeMixin` chỉ vì thấy `lithium` được nạp!**
+     - **7 quy tắc MẶC ĐỊNH BẬT (`true`) xung đột trực tiếp với TickRust v2.0.0:**
+       - `mixin.entity.fast_retrieval=true` (`EntitySectionStorageMixin.forEachInBox` `bc 0..126`) + `mixin.entity.collisions.unpushable_cramming=true` (`EntitySectionMixin.lithium$collectPushableEntities` `bc 0..147`, `ReferenceMaskedList`) + `mixin.collections.entity_{by_type,filtering}=true`: TickRust chạy `CoreEntitySpatialEngine.rebuild` (`L454`) quét tuyến tính **`level.getAllEntities()`** toàn chiều mỗi tick + đóng gói 56 B/entity + JNI + `12×N` `ucrtbase!floor`, rồi `LivingEntityPushMixin` hủy `pushEntities` tại `HEAD`, triệt tiêu hoàn toàn tối ưu `O(1)` section hash & `ReferenceMaskedList` của Lithium!
+       - `mixin.world.explosions.{block_raycast,cache_exposure}=true`: `ExplosionDdaMixin` hủy `Explosion.explode()` tại `HEAD` để chạy quét lập phương eager + SSE2 `ucrtbase!floor` chậm hơn Java C2 (`0.63×`).
+       - `mixin.world.raycast=true` (`BlockGetterMixin.clip` `bc 0..152`): `LivingEntityLosMixin` hủy `hasLineOfSight` tại `HEAD` để chạy JNI DDA chậm hơn Java `1.5×–3.1×`.
+       - `mixin.world.block_entity_ticking.sleeping=true`: mỗi khi Lithium đánh thức BE ngủ (`!pendingBlockEntityTickers.isEmpty()`), `LevelTickBlockEntitiesClusterMixin:59` sắp xếp lại toàn bộ `blockEntityTickers` với chi phí `O(N log N)`.
+       - `mixin.alloc.entity_tracker=true` (`ChunkMap$TrackedEntityMixin`) & `mixin.entity.inactive_navigations=true`: bị đè bởi `ChunkMapTrackerMixin` (`TR-AUD-004`).
+  2. **Bằng chứng hồi quy đo trực tiếp (`audit_mass_scale_sim.md` Rev 2, reflection-free):**
+     - `2B_2000Husks` (`totalEnt = 2,400`): Vanilla `7.135 ms`, Default Lithium `4.679 ms`, TickRust một mình `8.303 ms` (`0.86×` vs Vanilla), **Lithium + TickRust v2.0.0 `7.211 ms` (`+2.532 ms` / `0.65×` chậm hơn Lithium!)**.
+     - `2B_World` (`2,000` husks hoạt động + `3,000` thực thể bất động/ngoài tầm + `700` item/xp = `5,700`): Vanilla `5.062 ms`, Default Lithium `6.610 ms`, TickRust một mình `9.491 ms` (`0.53×` vs Vanilla), **Lithium + TickRust v2.0.0 `8.907 ms` (`+2.297 ms` / `0.74×` chậm hơn Lithium; `+3.845 ms` chậm hơn Vanilla!)**.
+- **Ảnh hưởng:** Gây hồi quy MSPT rõ rệt (`+2.30..+2.53 ms` trong kịch bản push/merge và `+18.8 ms` trong bài đo game thật của người dùng) trên mọi modpack có cài Lithium (cả 3 instance `ntm-1-21-1`, `ihp3`, `create-only` đều cài `lithium-neoforge-0.15.4+mc1.21.1.jar`!).
+- **Bản thiết kế vá tối thiểu (Fix Blueprint):**
+  1. Đứng xuống có mục tiêu (targeted stand-down) khi nạp `lithium`: đứng xuống `LivingEntityPushMixin` (do `unpushable_cramming=true` + `fast_retrieval=true` mặc định BẬT), đứng xuống `ExplosionDdaMixin` cho tới khi P1 AVX2 + lazy section đọc block hoàn tất, đứng xuống `LivingEntityLosMixin` (chuyển sang Pure Java hoặc giữ riêng `SensingMixin`), và giới hạn tần suất sắp xếp `LevelTickBlockEntitiesClusterMixin` tối đa 1 lần / 200 tick.
+  2. Với `PathFinderMixin` và `ItemEntityMergeMixin`, truy vấn đúng trạng thái thực tế của `LithiumConfig.getEffectiveOptionForMixin(...)` — **chỉ đứng xuống cho Lithium khi người dùng thực sự bật opt-in `mixin.ai.pathing=true` hoặc `mixin.experimental.entity.item_entity_merging=true`** (đồng thời bỏ quét `level.getAllEntities()` bằng duyệt theo `EntitySectionStorage` đang hoạt động ở P6).
+
+---
+
+#### `TR-AUD-100` | `P1-High` | `Core C1 A* Pathfinding`
+- **File:Line & Symbol:**
+  - `native/src/core/voxel_grid.rs:988` (`eval_standable`)
+  - `src/main/java/me/thanhtnt2/tickrust/core/CoreAStarEngine.java:59, 62, 81` (`tryFindPath`)
+  - `src/main/java/me/thanhtnt2/tickrust/mixin/core/PathFinderMixin.java:31-53`
+- **Evidence / Corroboration:** Xác nhận kép từ `audit_core_user_feedback.md` §1.1 (đối chiếu `neoforge-21.1.268-sources.jar`: `Mob.java:1193-1200`, `Zombie.java:122,527-537`, `Villager.java:270`, `Blaze.java:54`, `EnderMan.java:115`) và tái hiện trực tiếp trong `audit_mass_scale_sim.md` (Probes `1.2` & `1.4`). **BẬT MẶC ĐỊNH**.
+- **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
+  1. **Lỗi đi trên KHÔNG KHÍ phía trên mặt nước (`voxel_grid.rs:988`, Probe `1.4`):** Khi `can_float == true` (mặc định của hầu hết mob trên cạn), `eval_standable` đánh dấu ô có `body == VOXEL_OPEN && below == VOXEL_WATER` là ô đi bộ hợp lệ (`WALKABLE`). **Bằng chứng Probe `1.4`:** Trước kênh nước rộng 5 block có tường kín hai bên, Vanilla sinh đường bơi `10` nút ở mực nước `y = 63` (`airOverWater = 0`); TickRust sinh `10` nút với **`airOverWater = 5`**, toàn bộ gắn **`Node.type = WALKABLE`**, bắt mob **đi trên KHÔNG KHÍ ở độ cao `y = 64`** phía trên mặt nước!
+  2. **Ngưỡng cắt `maxRange > 48.0f` (`CoreAStarEngine.java:62`), `dy > 24` (`L81`), và `targets.size() != 1` (`L59`) loại trừ quy mô lớn mob phổ biến Vanilla:**
+     - Trong Vanilla 1.21.1, `Mob.finalizeSpawn` cộng hệ số ngẫu nhiên `triangle(0.0, 0.11485)` và `Zombie.handleAttributes` cộng thêm hệ số `(2.0..2.5)×` ở độ khó Hard (tới `33.3%` lượt spawn):
+       - **`Villager` & `Blaze`** (gốc `48.0`, thực tế `42.49–53.51`): **~50% bị loại** (Probe `1.2`: chỉ **`50.4%`** được nhận!).
+       - **`Zombie`/`Husk`/`Drowned`/`ZombieVillager`/`ZombifiedPiglin`** (gốc `35.0`, bonus Hard `61.96–97.55`): v1.0.1 (`<= 32` tại `17a2e7c:L50`) chỉ nhận **`1.8%`**; v2.0.0 (`<= 48` tại `L62`) tăng lên **`65.4%`** nhưng vẫn loại sạch ≤33% zombie thủ lĩnh/bonus Hard!
+       - **`EnderMan`** (`64.0`, thực tế `56.65–71.35`), **`Spider`/`IronGolem`/`Ravager`/`Warden`/`WitherSkeleton`** (`W > 1.0f || H > 2.1f`): bị loại **100%** (dù `voxel_grid.rs:36` đã hỗ trợ bán kính `64`).
+- **Ảnh hưởng:** Mob trên cạn nhận đường đi trên không khí phía trên mặt nước (kẹt/nhấp nhô bất thường trên kênh nước, phá vỡ parity hành vi bơi) và bỏ sót ~35–50% mob mục tiêu chính (`Villager`, `Blaze`, `Zombie`/`Husk` Hard) ngay cả trong điều kiện địa hình đơn giản.
+- **Bản thiết kế vá tối thiểu (Fix Blueprint):**
+  1. Xóa nhánh `below == VOXEL_WATER` cho phép đi trên ô `VOXEL_OPEN` phía trên mặt nước ở `voxel_grid.rs:988`; chỉ chấp nhận ô `body == VOXEL_WATER` khi `can_float == true` kèm đúng chi phí `PathType.WATER` (`malus`) và trả về `Node.type = WATER`.
+  2. Nâng ngưỡng `CoreAStarEngine.java:62` từ `48.0f` lên **`64.0f`** (hoặc cửa sổ `96` trong P2), bỏ ràng buộc `dy > 24` quá chật (đồng bộ theo cửa sổ dọc `FlatBiDir`), hỗ trợ đa mục tiêu (`targets.size() >= 1`), và mặc định tắt `CORE_ASTAR_PATHFINDING` ở `v2.0.1` cho đến khi P2 + toàn bộ bản vá parity `TR-AUD-031`/`100` hoàn tất.
+
+---
+
+#### `TR-AUD-101` | `P1-High` | `NativeBridge Off-Heap Cap Overflow`
+- **File:Line & Symbol:**
+  - `src/main/java/me/thanhtnt2/tickrust/nativebridge/PinnedDirectBuffer.java:31-35` (`ensureCapacity`)
+  - `src/main/java/me/thanhtnt2/tickrust/core/CoreEntitySpatialEngine.java:415` (`pushInBuf = new PinnedDirectBuffer(1024 * 1024)`)
+  - `src/main/java/me/thanhtnt2/tickrust/core/CoreTrackerDiffEngine.java:43-44, 162, 166` (`DELTA_BUF = new PinnedDirectBuffer(512 * 1024)`)
+- **Evidence / Corroboration:** Tái hiện trực tiếp bằng giám sát `BufferPoolMXBean("direct")` dưới giới hạn `-XX:MaxDirectMemorySize=512m` trong `audit_mass_scale_sim.md` (Rev 2, Scenario `2C_Spread_N20000_AllPushable` & Scenario `3` `E=10,000 × P=8/20`).
+- **Cơ chế & Kịch bản tái hiện (Trace/Repro/Exploit):**
+  Khác với bẫy non-pow2 `12288`/`5120` (`TR-AUD-018`), hai vị trí sau dùng lũy thừa 2 chuẩn (`1 MB` và `512 KB`) nhưng **vẫn tràn trần cố định `maxCapacityBytes`** ở tải mass-scale, khiến `PinnedDirectBuffer.java:31-35` rơi vào nhánh `return ByteBuffer.allocateDirect(minBytes)` (cấp phát mới không ghim trên MỌI tick, rò rỉ đơn điệu off-heap):
+  1. **`CoreEntitySpatialEngine.pushInBuf` (`1 MB` cap = `18,724` thực thể × `56 B`):** Tại `2C_Spread_N20000_AllPushable` (`20,000 × 56 B = 1.12 MB > 1 MB`), hệ thống rò rỉ **`+20` buffer không ghim / `+21.36 MB` trong 20 tick = `+21.4 MB/s`** -> **`FAIL (DIRECT_LEAK_OVERFLOW)`** (cạn 512 MB Direct Memory chỉ sau ~24 giây).
+  2. **`CoreTrackerDiffEngine.DELTA_BUF` (`512 KB` cap, hiện dead in prod nhưng vẫn được kiểm thử/sẵn sàng nối):** Tại `E=10,000 × P=8` và `E=10,000 × P=20`, `outBytes = 768 KB > 512 KB` -> rò rỉ **`+30` buffer không ghim / `+22.50 MB` trong 30 tick = `+768 KB/tick`** -> **`FAIL (DIRECT_LEAK_OVERFLOW)`**.
+- **Ảnh hưởng:** Gây `OutOfMemoryError: Cannot reserve ... bytes of direct buffer memory` trên server đông thực thể/mob farm lớn hoặc server nhiều người chơi dưới cờ `-XX:MaxDirectMemorySize=512m`.
+- **Bản thiết kế vá tối thiểu (Fix Blueprint):**
+  1. Chuyển `CoreEntitySpatialEngine` sang Pure Java 21 duyệt cục bộ theo `EntitySectionStorage` (P6) hoặc chia lô tối đa `<= 16,384` thực thể/lượt (mượn qua `DirectBufferPool.acquire` nếu vượt `1 MB`, không cấp phát trần `allocateDirect` trôi nổi).
+  2. Gỡ bỏ 4 trường tĩnh `ThreadLocal<PinnedDirectBuffer>` chết trong `CoreTrackerDiffEngine` (hoặc chia lô theo chunk/batch `<= 4,096` thực thể/lần khi nối cho SMP `E × P >= 2,048` ở P8).
+
+---
+
+#### `TR-AUD-102` | `P2-Medium` | `Rust Thread Pool (4C/4T Contention)`
+- **File:Line & Symbol:**
+  - `native/src/pool.rs:28-105` (`configure_pool`, `configured_threads`)
+  - `src/main/java/me/thanhtnt2/tickrust/config/TickRustCommonConfig.java` (`rustWorkerThreads`)
+  - `README.md:128-130`
+- **Evidence / Corroboration:** Đo thực nghiệm trực tiếp trên phần cứng mục tiêu i5-7300HQ (4C/4T) có tải client render nền `~1.25–1.55` core (`ClientRenderLoadSim`) trong `audit_mass_scale_sim.md` (Rev 2, §4.5 `HBM Rad 512 active sections`).
+- **Trace / Repro:** Khi máy chạy integrated client + server trên đúng 4 luồng phần cứng (4C/4T), tăng `rustWorkerThreads` từ mặc định `1` lên `2` hoặc `4` gây tranh chấp trực tiếp với Render thread, Main Server thread, và GC threads:
+  - **`T = 1` (mặc định trên 4C):** `mean = 2.310 ms`, `P50 = 2.261 ms`, `P95 = 2.619 ms`, **`P99 = 2.708 ms`** (tốt nhất trên mọi phân vị).
+  - **`T = 2`:** `mean = 2.687 ms`, `P95 = 3.057 ms`, **`P99 = 7.124 ms`** (**xấu hơn `2.63×` ở P99!**).
+  - **`T = 4`:** **`mean = 2.863 ms`** (**chậm hơn `1.24×` ở trung bình**), `P50 = 2.832 ms`, `P95 = 3.024 ms`, `P99 = 3.437 ms`.
+- **Ảnh hưởng:** Người dùng tăng `rustWorkerThreads` trên laptop 4C/4T (như i5-7300HQ) nhằm tăng tốc sẽ bị phản tác dụng: tăng độ trễ trung bình `24%` và kéo giật P99 tới `2.63×`.
+- **Fix Blueprint:** Giữ tự động kẹp `rustWorkerThreads = 1` khi `Runtime.getRuntime().availableProcessors() <= 4` (đặc biệt trên integrated Singleplayer), ghi chú cảnh báo rõ ràng trong YACL tooltip & `README.md:128-130`, và chỉ khuyến nghị `T >= 2` trên máy chủ chuyên dụng `>= 8` luồng phần cứng.
+
+---
+
 ## 4. Bảng kiểm toán 91 Mixin & Silent-Skip Audit
 
 ### 4.1 Tóm tắt Kết quả Xác minh OW2 ASM 9.11 (Trên 3 Modpack Thực — 841 JARs + JiJ)
@@ -1414,18 +1509,18 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | # | Mixin Class (`me.thanhtnt2.tickrust.mixin...`) | Layer | Target Class & Method(s) | Instance (`ntm` / `ihp3` / `create`) | ASM Status | Parity / Safety Findings -> `TR-AUD-xxx` |
 | :-: | :--- | :---: | :--- | :---: | :---: | :--- |
 | 1 | `core.CoreLevelChunkSyncMixin` | Core | `LevelChunk#setBlockState(BlockPos,BlockState,boolean)` | `A / A / A` | `VERIFIED` | `TR-AUD-062`, `TR-AUD-063` |
-| 2 | `core.PathFinderMixin` | Core | `PathFinder#findPath(PathNavigationRegion,Mob,Set,float,int,float)` | `A / A / A` | `VERIFIED` | `TR-AUD-031` |
-| 3 | `core.LivingEntityPushMixin` | Core | `LivingEntity#pushEntities()V` | `A / A / A` | `VERIFIED` | `TR-AUD-005`, `TR-AUD-067` |
+| 2 | `core.PathFinderMixin` | Core | `PathFinder#findPath(PathNavigationRegion,Mob,Set,float,int,float)` | `A / A / A` | `VERIFIED` | `TR-AUD-031`, `TR-AUD-100` *(air-over-water + `FOLLOW_RANGE`)* |
+| 3 | `core.LivingEntityPushMixin` | Core | `LivingEntity#pushEntities()V` | `A / A / A` | `VERIFIED` | **`TR-AUD-005`**, `TR-AUD-067`, `TR-AUD-099` *(Lithium default-ON `unpushable_cramming`)* |
 | 4 | `core.NearestLivingEntitySensorMixin` | Core | `NearestLivingEntitySensor#doTick(ServerLevel,LivingEntity)V` | `A / A / A` | `VERIFIED` | `TR-AUD-090` *(no-op `return null`)* |
 | 5 | `core.ItemEntityMergeMixin` | Core | `ItemEntity#mergeWithNeighbours()V` | `A / A / A` | `VERIFIED` | `TR-AUD-033` *(vs `GetItTogetherDrops`)* |
 | 6 | `core.ExperienceOrbMergeMixin` | Core | `ExperienceOrb#scanForEntities()V` | `SD / SD / A` | `VERIFIED` | `TR-AUD-033` *(SD on `clumps`)* |
 | 7 | `core.SensingMixin` | Core | `Sensing#hasLineOfSight(Entity)Z` (`HEAD`+`RETURN`) | `A / A / A` | `VERIFIED` | `TR-AUD-032` *(vs `ImprovedMobs`)* |
-| 8 | `core.LivingEntityLosMixin` | Core | `LivingEntity#hasLineOfSight(Entity)Z` | `A / A / A` | `VERIFIED` | `TR-AUD-032` *(vs `Sable`/`ImprovedMobs`)* |
-| 9 | `core.ChunkMapTrackerMixin` | Core | `ChunkMap$TrackedEntity#updatePlayers(List)V` | `A / A / A` | `VERIFIED` | **`TR-AUD-004`** *(P0 ghost entities)* |
+| 8 | `core.LivingEntityLosMixin` | Core | `LivingEntity#hasLineOfSight(Entity)Z` | `A / A / A` | `VERIFIED` | `TR-AUD-032`, `TR-AUD-099` *(vs `Sable`/`ImprovedMobs`/Lithium default-ON `raycast`)* |
+| 9 | `core.ChunkMapTrackerMixin` | Core | `ChunkMap$TrackedEntity#updatePlayers(List)V` | `A / A / A` | `VERIFIED` | **`TR-AUD-004`**, `TR-AUD-099` *(P0 ghost entities + 9/12 slower)* |
 | 10 | `core.ServerEntityCoalesceMixin` | Core | `ServerEntity#sendChanges()V` | `A / A / A` | `VERIFIED` | `TR-AUD-037` |
-| 11 | `core.LevelTickBlockEntitiesClusterMixin` | Core | `Level#tickBlockEntities()V` (`HEAD`+`TAIL`) | `A / A / A` | `VERIFIED` | `TR-AUD-064` |
+| 11 | `core.LevelTickBlockEntitiesClusterMixin` | Core | `Level#tickBlockEntities()V` (`HEAD`+`TAIL`) | `A / A / A` | `VERIFIED` | `TR-AUD-064`, `TR-AUD-099` *(Lithium `sleeping` wake O(N log N) sort)* |
 | 12 | `core.CoreBlockEntityProfilerMixin` | Core | `LevelChunk$BoundTickingBlockEntity#tick()V` (`HEAD`+`RETURN`) | `A / A / A` | `VERIFIED` | `TR-AUD-064` |
-| 13 | `core.ExplosionDdaMixin` | Core | `Explosion#explode()V` | `A / A / A` | `VERIFIED` | **`TR-AUD-006`** *(P0 claim/Sable/event)* |
+| 13 | `core.ExplosionDdaMixin` | Core | `Explosion#explode()V` | `A / A / A` | `VERIFIED` | **`TR-AUD-006`**, `TR-AUD-099` *(P0 claim/Sable/event + Lithium default-ON `explosions`)* |
 | 14 | `core.CollectingNeighborUpdaterMixin` | Core | `CollectingNeighborUpdater#{neighborChanged,updateNeighborsAtExceptFromFacing,shapeUpdate,runUpdates}` | `A / A / A` | `VERIFIED` | `TR-AUD-036` |
 | 15 | `core.PotentialCalculatorMixin` | Core | `PotentialCalculator#{addCharge,getPotentialEnergyChange}` | `A / A / A` | `VERIFIED` | `TR-AUD-034` |
 | 16 | `core.GovernorBlockEntityMixin` | Core | `LevelChunk$BoundTickingBlockEntity#tick()V` | `O / O / O` | `VERIFIED` | **`TR-AUD-007`** *(P0 when enabled)* |
@@ -1526,7 +1621,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | :-: | :--- | :---: | :---: | :--- | :--- | :--- | :--- |
 | 1 | `nativeAbiVersion` | Infra | YES | 1x startup | ~`11.4 ns` vs `~1 ns` | **Keep Rust** | Tăng `ABI_VERSION = 2` (`TR-AUD-016`) |
 | 2 | `nativeCpuFeatures` | Infra | YES | 1x startup | ~`20 ns` (CPUID 1 lần) | **Keep Rust** | Dùng để khởi tạo `OnceLock` AVX2 dispatcher (P1) |
-| 3 | `nativeConfigurePool` | Infra | YES | Startup/cfg | ~`1 µs` | **Keep Rust** | Sửa race `Release/Acquire` (`TR-AUD-056`) |
+| 3 | `nativeConfigurePool` | Infra | YES | Startup/cfg | ~`1 µs` *(Vòng 2 4C/4T: `T=2` `2.63×` P99, `T=4` `1.24×` mean)* | **Keep Rust** | Sửa race `Release/Acquire` (`TR-AUD-056`) + kẹp `T=1` trên `<=4C` (`TR-AUD-102`) |
 | 4 | `nativeActiveHandles` | Infra | YES | `/status` | ~`20 ns` | **Keep Rust** | Giữ cho diagnostics & leak tests |
 | 5 | `nativeEstimatedOffheapBytes` | Infra | YES | `/status` | ~`20 ns` | **Keep Rust** | Bổ sung thống kê TLS scratch (`TR-AUD-020`) |
 | 6 | `nativePanicCount` | Infra | YES | `/status` | ~`20 ns` | **Keep Rust** | Giữ cho giám sát panic firewall |
@@ -1536,9 +1631,9 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | 10 | `nativeArenaCreateDummy` | Test | TEST | Test only | ~`100 ns` | **Keep Rust** | Từ chối `size < 0` (`TR-AUD-087`) |
 | 11 | `nativeArenaFree` | Infra | YES | Unload/off | ~`100 ns` | **Keep Rust** | Giữ giải phóng arena xác định |
 | 12 | `nativeCoreSolveAStar` | Core | **NO** | Dead (v1) | `12.78 µs` (`32×4×32`), 6 `Vec` allocs/call | **Remove Dead Export** | Đã bị thay bởi Voxel A\* / B5 (`TR-AUD-055`) |
-| 13 | `nativeCoreEntitySpatialPush` | Core | YES | `N >= 64` | **Đo thực:** `N=64`: **`7.89 µs`** E2E vs **`3.85 µs`** JavaGrid (**`0.49x`**); `N=256`: `37.99 µs` vs **`19.72 µs`** (**`0.52x`**); **KHÔNG BAO GIỜ thắng JavaGrid (`4..1024`)!** | **Move to Pure Java 21** | Chuyển sang Pure Java 2-block Spatial Hash (`N>=128`, P6); cắt `648–736 ms` tự đốt trên Spark! |
+| 13 | `nativeCoreEntitySpatialPush` | Core | YES | `N >= 64` | **Đo thực:** `N=64`: **`7.89 µs`** E2E vs **`3.85 µs`** JavaGrid (**`0.49x`**); `N=256`: `37.99 µs` vs **`19.72 µs`** (**`0.52x`**); Vòng 2 `2B`: **`+2.532 ms` vs Lithium** & `>18,724` tràn `1 MB` cap! | **Move to Pure Java 21** | Chuyển sang Pure Java 2-block Spatial Hash (`N>=128`, P6); stand-down Lithium (`TR-AUD-099`), vá cap (`TR-AUD-101`) |
 | 14 | `nativeCoreEntitySpatialMerge` | Core | YES | `N >= 32` | **Đo thực:** `N=32`: **`3.48 µs`** vs `0.41 µs` O(N²) Java (**`8.6x` chậm hơn!**); `N=256`: `19.40 µs` vs **`10.59 µs`** JavaGrid (**`0.55x`**); **KHÔNG thắng JavaGrid!** | **Move to Pure Java 21** | Chuyển sang Pure Java 21 (O(N²) `<128`, JavaGrid `>=128`, P6) + sửa `TR-AUD-033` |
-| 15 | `nativeCoreTrackerDiff` | Core | **NO** | `E*P >= 64` (dead) | **Đo thực:** SP (`P=1`) **KHÔNG BAO GIỜ hòa vốn** (`0.35x` ở `64`, `0.93x` ở `1024`); SMP (`P=8`) hòa vốn ở **`E*P >= 1,024`** (`1.20x–1.38x` ở `2048–8192`). | **Remove Dead / Wire SMP Only (`>=2048`)** | Hoặc xóa dead export, hoặc nối riêng cho SMP `E*P >= 2,048` + bỏ 3 `Vec` allocs (P8) |
+| 15 | `nativeCoreTrackerDiff` | Core | **NO** | `E*P >= 64` (dead) | **Đo thực:** SP (`P=1`) **KHÔNG BAO GIỜ hòa vốn** (`0.35x` ở `64`, `0.93x` ở `1024`); SMP (`P=8`) hòa vốn ở **`E*P >= 1,024`** (`1.20x–1.38x`); Vòng 2 `E=10k×P=8/20` tràn `512 KB` (`+22.5 MB` leak)! | **Remove Dead / Wire SMP Only (`>=2048`)** | Hoặc xóa dead export + 4 TLS buffers (`TR-AUD-101`), hoặc nối riêng SMP `E*P >= 2,048` theo lô (P8) |
 | 16 | `nativeCoreExplosionDda` | Core | YES | `r >= 3.0` | **Đo thực:** v2 SSE2 **thua Java (`0.63x–0.72x`)** (`252 vs 174 µs` ở `r=4`); bật **AVX2 `VROUNDSD`** thắng **`1.65x–2.08x`** (`105.7 vs 174.4 µs` ở `r=4`, `200.4 vs 416.3 µs` ở `r=8`)! | **Keep Rust + Add AVX2** | Bật `#[target_feature(enable="avx2")]` (P1) + vá P0 `TR-AUD-006` & re-entrancy `TR-AUD-003` |
 | 17 | `nativeCorePotentialEval` | Core | YES | `N >= 64` | **Đo thực:** v2 E2E **thua mọi `N`** (`363.8 vs 208.5 ns` ở `N=64` = **`0.57x`**); **Pre-packed SoA AVX2** thắng từ **`N >= 32`** (`147.7 ns` = `1.41x` ở `64`, **`2.06x`** ở `512`)! | **Move to Pure Java 21** *(hoặc **Keep + Persistent SoA AVX2**)* | Nếu copy mỗi lần -> Pure Java; nếu nâng cấp Persistent SoA + AVX2 (P4) -> lãi `1.41x–2.06x` + sửa `TR-AUD-034` |
 | 18 | `nativeCoreVoxelCreateWorld` | Core | YES | 1/dim | ~`200 ns` | **Keep Rust + Upgrade Algorithm** | Nâng lên `BitVoxelWorld` (`u64[64]`, 1–2 KB/sec, P4) |
@@ -1546,7 +1641,7 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 | 20 | `nativeCoreVoxelPatchBatch` | Core | YES | Batch <=256 | **Đo thực:** `N=1: 104.6 ns`; `N=16: 12.2 ns/p`; `N=256: 6.5 ns/p` | **Keep Rust (Batched)** | Thiết kế batch tốt; giữ trong `BitVoxelWorld` |
 | 21 | `nativeCoreVoxelEvictSection` | Core | YES | Chunk unload | ~`60 ns` × **24 lần/chunk unload** | **Optimize Batching** | Gộp thành `EvictChunk(cx, cz)` (1 JNI thay 24 JNI!) |
 | 22 | `nativeCoreVoxelRaycastLos` | Core | YES | Per mob LOS | **Đo thực:** `4 blk`: **`138.7 ns`** JNI vs **`44.1 ns`** Java (`0.32x`); `64 blk`: `703.7` vs `466.9 ns` (`0.66x`); **thua Java `1.5x–3.1x` ở mọi độ dài!** | **Move to Pure Java 21** | Chuyển sang Pure Java `long[64]`/`byte[2048]` DDA (P6) + vá `TR-AUD-032` |
-| 23 | `nativeCoreVoxelSolveAStar` | Core | YES | Per mob path | **Đo thực:** v2 Hash A\* chỉ thắng Java từ `~300+` nút (`1.56x` Maze 3-Wall), thua ở Open (`0.62x–0.79x`); **Nâng B5 FlatBiDir Rust** thắng v2 **`2.6x–90.4x`** và thắng Java FlatBiDir **`1.51x–1.88x`**! | **Keep Rust + Upgrade Algorithm** | **Flagship v2.1 (P2):** Thay Hash A\* bằng B5 `FlatUni`/`FlatBiDir` + sửa pow2 `16384` (`TR-AUD-018`) & parity (`TR-AUD-031`) |
+| 23 | `nativeCoreVoxelSolveAStar` | Core | YES | Per mob path | **Đo thực:** v2 Hash A\* thắng ở Open/Maze (`7.49×–10.21×`) nhưng tụt `1.24×` ở `85%` fallback & rò `+46.9 MB/s` (`12288`); **B5 FlatBiDir Rust** thắng v2 **`2.6x–90.4x`** và thắng Java FlatBiDir **`1.51x–1.88x`**! | **Keep Rust + Upgrade Algorithm** | **Flagship v2.1 (P2):** Thay Hash A\* bằng B5 `FlatUni`/`FlatBiDir` + sửa pow2 `16384` (`TR-AUD-018`) & parity (`TR-AUD-031`, `100`) |
 | 24 | `nativeCoreGovernorRecordTick` | Core | YES | 1/tick | **Đo thực:** `455.2 ns` vs `564.7 ns` Java (`1.24x` = chỉ tiết kiệm `0.11 µs`/tick); còn tra chunk qua JNI mất `37.2 ns` vs `2–4 ns` Java! | **Move to Pure Java 21** | Chuyển sang Pure Java Predictive Governor v2 + Per-Chunk Heat Map (P7) |
 | 25 | `nativeCoreGovernorReset` | Core | YES | Disable/stop | ~`70 ns` | **Move to Pure Java 21** | Gỡ bỏ cùng #24 |
 | 26 | `nativeTelemetryCreate` | Core | YES | 1x lazy | ~`130 ns` | **Move to Pure Java 21** | Gỡ bỏ cùng #27–#28 (`BE_PROFILE_BUCKETS` đã ở Java) |
@@ -1602,12 +1697,12 @@ Toàn bộ **204 tệp khả kiểm** trong `e:\[antigravity]\minecraft\rustrepo
 
 ### 6.1 Kiểm toán toàn bộ 10 Bộ kiểm thử JUnit & `native/benches/kernels_bench.rs`
 
-Dù `cargo test` (`40/40`) và `.\gradlew.bat test --rerun` (`41/41`) đều báo **PASS**, toàn bộ **12 lỗi P0-Critical** và **42 lỗi P1-High** vẫn lọt qua bộ kiểm thử do 4 nhóm lỗ hổng hệ thống ("green-lie"):
+Dù `cargo test` (`40/40`) và `.\gradlew.bat test --rerun` (`41/41`) đều báo **PASS**, toàn bộ **12 lỗi P0-Critical** và **45 lỗi P1-High** vẫn lọt qua bộ kiểm thử do 4 nhóm lỗ hổng hệ thống ("green-lie"):
 
 | Bộ kiểm thử / Benchmark | Số Test | Vấn đề Cốt lõi & Điểm mù Đã xác minh (`TR-AUD-083..085, 097`) |
 | :--- | :---: | :--- |
 | **`ChaosStressSandboxTest.java`** (`409` LOC) | 4 | **ABI hỏng (`TR-AUD-084`):** Đóng gói sai 56-byte `SpatialPush` ghi `flags = 0` (Rust bỏ qua toàn bộ 500 thực thể!) và sai 24-byte `TrackerDiff` (`playerViewSq ~ 1e-323`), vẫn pass `>= 0`; `trueDisableProof` chỉ đếm lambda giả; comment Rats 8.3.0 lỗi thời (`TR-AUD-097`). |
-| **`InstanceBytecodeCompatTest.java`** (`1,098` LOC) | 6 | **9 điểm mù (`TR-AUD-083`):** Không kiểm tra chữ ký tham số/`static`/`CI` vs `CIR`/overload của Mixin; `methodContainsInvoke` trả `true` cho target sai cú pháp; bỏ qua `@At(FIELD|NEW|INVOKE_ASSIGN|ordinal)`; bỏ lọt JiJ JARs & `scalablelux`; coi mọi đụng độ `net/minecraft/*` là "an toàn" (lọt Sable/GetItTogetherDrops/ImprovedMobs); chỉ kiểm tra 2/6 luật Jasione; chỉ quét 3 lớp cho biên giới gói (lọt `TR-AUD-039`!); chưa từng gọi `shouldApplyMixin()`. |
+| **`InstanceBytecodeCompatTest.java`** (`1,098` LOC) | 6 | **9 điểm mù (`TR-AUD-083`):** Không kiểm tra chữ ký tham số/`static`/`CI` vs `CIR`/overload của Mixin; `methodContainsInvoke` trả `true` cho target sai cú pháp; bỏ qua `@At(FIELD\|NEW\|INVOKE_ASSIGN\|ordinal)`; bỏ lọt JiJ JARs & `scalablelux`; coi mọi đụng độ `net/minecraft/*` là "an toàn" (lọt Sable/GetItTogetherDrops/ImprovedMobs); chỉ kiểm tra 2/6 luật Jasione; chỉ quét 3 lớp cho biên giới gói (lọt `TR-AUD-039`!); chưa từng gọi `shouldApplyMixin()`. |
 | **`CoreKernelsParityTest.java`** (`272` LOC) | 5 | **Tự-parity vòng tròn (`TR-AUD-085`):** Chỉ so Rust với Java fallback của chính TickRust (không so Vanilla 1.21.1); A\* chỉ test kernel v1 phẳng `12×3×12` thay vì v2 `CoreAStarEngine`, assertion 1 chiều; test hàm chết `computeVisibilityDeltas`; `PotentialCalculator` khẳng định giá trị sai tại `distSq == 0`. |
 | **`CoreV2EngineParityTest.java`** (`790` LOC) | 5 | Gọi thẳng JNI thô, bỏ qua `CoreVoxelGridBridge` LUT/eviction ring (`TR-AUD-022`, `030`); LOS chỉ bắn 1 tia thẳng ngang `(1.3,4.5,4.5)->(13,4.5,4.5)` (0 tia chéo/âm/cạnh); Governor allowlist chỉ test chuỗi tên (bỏ lọt piston/coolant/boss); `PinnedDirectBuffer` chỉ test đơn luồng (bỏ lọt `TR-AUD-002`, `003`, `018`). |
 | **`FluidCreateSableV101ParityTest.java`** (`693` LOC) | 4 | **Bộ test mạnh nhất** (đối chiếu trực tiếp lớp thật `PipesNPhysics 3.4.0` & `Create 6.0.10`), nhưng bỏ trống hoàn toàn `FFTickFastPath` (`921` LOC) & `FFFluidCaches` (`532` LOC) và không fuzz `NaN`/`±Inf` hoặc chất lỏng #65+. |
@@ -1621,11 +1716,11 @@ Dù `cargo test` (`40/40`) và `.\gradlew.bat test --rerun` (`41/41`) đều bá
 | ID | Ưu tiên | Tên Bài kiểm thử / Benchmark cần thêm | Bắt được lỗi nào ngay lập tức |
 | :-: | :---: | :--- | :--- |
 | **T-01** | **P0** | **JNI Aliasing, ReadOnly & Special-Float Torture Suite** (truyền `in==out`, `.slice()` chồng lấn, `asReadOnlyBuffer()`, `NaN`/`±Inf`/`i32::MIN/MAX` qua toàn bộ 66 exports) | `TR-AUD-001`, `019`, `024`, `025`, `026`, `027`, `028`, `059`, `072`, `087` |
-| **T-02** | **P0** | **Nâng cấp `InstanceBytecodeCompatTest` Toàn diện** (chữ ký đầy đủ + `static` + overload + `@At(FIELD\|NEW\|ordinal)` + JiJ JARs + đụng độ vanilla + 6/6 Jasione + quét 192 `.class` cho `.api`/client/`.compat.*` + gọi thật `shouldApplyMixin()`) | `TR-AUD-006`, `032`, `033`, `039`, `062`, `067`, `083` |
-| **T-03** | **P0** | **Same-Thread Re-Entrancy & 8-Thread Concurrency Stress Test** (vụ nổ lồng nhau trên `PinnedDirectBuffer`, YACL/ConfigWatcher tắt live song song Server thread, `DirectBufferPool` thread-exit + cross-thread `Lease.close()`, non-pow2 `12288`/`5120`) | `TR-AUD-002`, `003`, `017`, `018`, `038`, `056`, `082` |
+| **T-02** | **P0** | **Nâng cấp `InstanceBytecodeCompatTest` Toàn diện** (chữ ký đầy đủ + `static` + overload + `@At(FIELD\|NEW\|ordinal)` + JiJ JARs + đụng độ vanilla + Lithium `0.15.4` Default-ON vs Opt-In + 6/6 Jasione + quét 192 `.class` cho `.api`/client/`.compat.*` + gọi thật `shouldApplyMixin()`) | `TR-AUD-006`, `032`, `033`, `039`, `062`, `067`, `083`, `099` |
+| **T-03** | **P0** | **Same-Thread Re-Entrancy & 8-Thread Concurrency Stress Test** (vụ nổ lồng nhau trên `PinnedDirectBuffer`, YACL/ConfigWatcher tắt live song song Server thread, `DirectBufferPool` thread-exit + cross-thread `Lease.close()`, non-pow2 `12288`/`5120`, tràn trần `pushInBuf > 1 MB` & `DELTA_BUF > 512 KB`) | `TR-AUD-002`, `003`, `017`, `018`, `038`, `056`, `082`, `101` |
 | **T-04** | **P0** | **Multi-World Reload GC & Off-Heap Leak Test (`World A -> Stop -> World B × 10`)** (kiểm chứng `WeakReference<ServerLevel>` bị GC sạch, `activeHandles == 0`, `TOTAL_POOLED/PINNED == 0`, HDR & `BE_PROFILE_BUCKETS` sạch) | `TR-AUD-017`, `020`, `040`, `054`, `057`, `070`, `082` |
 | **T-05** | **P0** | **Windows Multi-Process DLL Extraction Race Test** (khởi chạy đồng bộ 4 JVM con vào thư mục cache trống, xác minh 4/4 `ACTIVE` và 0 tệp `staging-*.tmp` mồ côi) | `TR-AUD-014`, `015`, `016` |
-| **T-06** | **P0** | **Vanilla 1.21.1 Ground-Truth Core Parity Suite** (so trực tiếp với hành vi Vanilla: `ChunkMap` render distance 4 + Spectator; `Warden`/`IronGolem` `doPush` + `Team.CollisionRule` + cramming 23 vs 24; `Explosion` `shouldBlockExplode` + `KnockbackEvent`; `PotentialCalculator` `distSq==0 -> +Inf`; `WalkNodeEvaluator` rail/hazard/partial-path; `CollectingNeighborUpdater` 0-tick piston/Observer) | `TR-AUD-004`, `005`, `006`, `031`, `032`, `033`, `034`, `036`, `037` |
+| **T-06** | **P0** | **Vanilla 1.21.1 Ground-Truth Core Parity & Mass-Scale Supreme Law Suite** (so trực tiếp với hành vi Vanilla: `ChunkMap` render distance 4 + Spectator; `Warden`/`IronGolem` `doPush` + `Team.CollisionRule` + cramming 23 vs 24; `Explosion` `shouldBlockExplode` + `KnockbackEvent`; `PotentialCalculator` `distSq==0 -> +Inf`; `WalkNodeEvaluator` rail/hazard/air-over-water/maxFallDistance/`FOLLOW_RANGE`/partial-path; `CollectingNeighborUpdater` 0-tick piston/Observer; 23/23 dynamic parity probes + 0 Lithium `0.15.4` regression) | `TR-AUD-004`, `005`, `006`, `031`, `032`, `033`, `034`, `036`, `037`, `099`, `100` |
 | **T-07** | **P0** | **Governor Safety, Resonance & Spike-Poison Suite** (kiểm chứng Tier-0 coolant/pipe/pylon/AMS/piston/pet/boss; không tồn tại `tickCount % K` resonance; kẹp EWMA trước 30s freeze; không nhảy pha `worstWaitGap > maxStride`) | `TR-AUD-007`, `035`, `066` |
 | **T-08** | **P1** | **HBM Radiation Persistence, Wall Predicate, VNT/MK5 Protection & `TileEntityLoadedBase` Save Test** | `TR-AUD-008`, `009`, `010`, `011`, `021`, `041`–`046`, `068`, `069` |
 | **T-09** | **P1** | **Create Chute Upward Suction, Create:Fluid Slime Landing Tick & Sable `worldMotion` Parity Test** | `TR-AUD-012`, `050`, `051`, `076` |
@@ -1633,7 +1728,7 @@ Dù `cargo test` (`40/40`) và `.\gradlew.bat test --rerun` (`41/41`) đều bá
 | **T-11** | **P1** | **Remaining Compat Regression Suite** (DivineRPG 3 clocks + `/reload`, Burnt Weather2/SimpleClouds, Ad Astra gravity reload/client-sync, NTM:Space vacuum/client `null`/Dyson `/time set`, XNet RF cost, Regrowth `(0,0,0)` & rate) | `TR-AUD-047`–`049`, `052`–`054`, `073`, `077`–`081` |
 | **T-12** | **P1** | **`TickRustStartupConfig` Adversarial TOML Fuzz & Crash-Safety Test** (BOM, `'single'`, `#` trong chuỗi, `yes`/`1`/`tru`, duplicate keys, concurrent read/write, atomic save) | `TR-AUD-061`, `065` |
 | **T-13** | **P1** | **Fix `ChaosStressSandboxTest` ABI Packing & Real Live-Toggle Test** (sửa `flags = FLAG_PUSHABLE \| FLAG_LIVING`, assert non-zero cramming/deltas, kiểm tra thật cache release sau toggle) | `TR-AUD-084`, `085` |
-| **T-14** | **P2** | **Dedicated Server Strict `URLClassLoader` Gate + Expanded Criterion & JMH JNI-Crossover Benchmark** (kiểm tra tự động AVX2 vs SSE2 vs Java 21 C2 trong CI + chạy thực `runServer` headless smoke test trên 3 modpack) | `TR-AUD-013`, `060`, `097` |
+| **T-14** | **P2** | **Dedicated Server Strict `URLClassLoader` Gate + Expanded Criterion & JMH JNI-Crossover Benchmark** (kiểm tra tự động AVX2 vs SSE2 vs Java 21 C2 + Rayon 4C/4T `T=1/2/4` contention trong CI + chạy thực `runServer` headless smoke test trên 3 modpack) | `TR-AUD-013`, `060`, `097`, `102` |
 
 ---
 
@@ -1643,6 +1738,7 @@ Dù `cargo test` (`40/40`) và `.\gradlew.bat test --rerun` (`41/41`) đều bá
 > 1. **Ưu tiên số 1 là Core Vanilla 1.21.1 (`P1`–`P8`)**: Các nút cổ chai Core Vanilla chưa được v2.0.0 khai thác triệt để chiếm **25–45% `tickServer`** trên mọi modpack (`PoiManager.checkConsistencyWithBlocks` `19.61%`, `NaturalSpawner` `2.3–7.4%`, `Entity.collide` `2.8–5.4%`, `PathFinder` `2.7–4.3%` với ~97% fallback, `RandomTick` `1.0–4.1%`, `Level.getProfiler()` `6.1–10.9%`).
 > 2. **Nguyên tắc chọn ngôn ngữ trung thực theo số liệu lab (`audit_core_lab.md`)**: **Chỉ giữ Rust ở nơi Rust thắng thực sự trên Java 21 C2** (`AVX2` multiversioning, `B5` FlatBiDir A\*, `B4A` AVX2 `NaturalSpawner` + Persistent SoA Potential, `ExplosionDDA` AVX2, `FluidLogged` Dual-Layer BFS, Client Acoustic DDA); **chuyển thẳng về Pure Java 21** ở nơi JNI lỗ (`TelemetryHdr`, `SpatialPush/Merge`, `VoxelRaycastLos`, `Entity.collide` inline `long[64]`, `RandomTick`, `Predictive Governor v2`).
 > 3. **Hiệp lực Hệ sinh thái & Compat ROI cao nhất (`P9`–`P12`)**: Diệt tận gốc 2 nút cổ chai khổng lồ còn nguyên trên TickRust v2.0.0 — **`Regrowth` lỗi `(0,0,0)` cưỡng ép tải chunk (`43.56%` `tickServer`, spike `6.8–9.0s`!)** và **`APT`/`CSA` xả `debug.log` đồng bộ (`2.86–4.26%` `tickServer`, `35–166 MB` log!)** — cùng nâng cấp `FluidLogged`/`ForgeRust` và gói diệt idle-loop xuyên 3 modpack.
+> 4. **Quyết định Phê duyệt của Người dùng (Round 2 Approval):** Người dùng đã **PHÊ DUYỆT toàn bộ Top 5 Đề xuất Core-First (`P1`–`P6`)** để triển khai ngay trong **Milestone 1 (`v2.1.0`)** sau khi hoàn tất hàng rào an toàn/parity **Milestone 0 (`v2.0.1`)** (kiến trúc triển khai chi tiết theo từng tệp được lập trong bản kế hoạch v2.1 riêng biệt).
 
 ### 7.1 Bảng Xếp hạng ROI Tổng thể (12 Đề xuất: 8 Core Vanilla + 4 Ecosystem/Compat)
 
@@ -2121,28 +2217,253 @@ Từ số liệu đo trực tiếp trên i5-7300HQ (`audit_core_lab.md` §2, §4
 
 ### 8.1 Tổng quan 3 Milestone (`v2.0.1` -> `v2.1.0` -> `v3.0.0`)
 
-| Milestone | Mục tiêu Cốt lõi | Mã Lỗi `TR-AUD-*` Giải quyết | Đề xuất `P#` & Test `T#` | Tiêu chí Nghiệm thu (Release Gate) |
+| Milestone | Mục tiêu Cốt lõi | Mã Lỗi `TR-AUD-*` Giải quyết (Phân hoạch rời `56 + 33 + 13 = 102`) | Đề xuất `P#` & Test `T#` | Tiêu chí Nghiệm thu (Release Gate) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Milestone 0 (`v2.0.1` — Pre-Release Safety & Parity Hotfix)** | **CHẶN PHÁT HÀNH:** Vá toàn bộ 12 `P0-Critical` + nhóm `P1-High` an toàn/bộ nhớ/gameplay/AVX2 + thắng lợi tức thì (`P1`, `P9`, `P10`) | **12/12 P0:** `TR-AUD-001` .. `TR-AUD-012`<br>**P1 Khẩn cấp (34 mục):** `TR-AUD-013` .. `TR-AUD-030`, `TR-AUD-032` .. `TR-AUD-040`, `TR-AUD-042`, `TR-AUD-043`, `TR-AUD-050`, `TR-AUD-051`, `TR-AUD-052`, `TR-AUD-053`, `TR-AUD-054`<br>**P2 An toàn (6 mục):** `TR-AUD-056`, `TR-AUD-061`, `TR-AUD-062`, `TR-AUD-065`, `TR-AUD-074`, `TR-AUD-084` | **P1** (AVX2 dispatch), **P8A/B** (ABI v2 + Alias guard + Re-entrancy + ServerThreadQueue + Win DLL loader), **P9** (`Regrowth`), **P10** (`APT`/`CSA` log spam); Test **`T-01`..`T-08`**, **`T-13`** | `0` P0 mở; `ABI_VERSION=2`; `0` alias UB / `0` re-entrancy clobber; 4/4 quad-JVM DLL race PASS; 0 data loss HBM Rad/TileEntity; Create upward chute PASS; `ExplosionDDA` AVX2 `>= 1.6x` Java; `runServer` headless smoke test PASS trên 3 modpack; `debug.log` giảm `>85%`. |
-| **Milestone 1 (`v2.1.0` — Core Rust AVX2 & Vanilla TPS Flagship)** | **Core-First Engine:** Nâng cấp toàn bộ kiến trúc Core Vanilla 1.21.1 + De-JNI negative-ROI + Hiệp lực `ImmersiveOptimization` & `ForgeRust` + 5 Idle-Loop Killers | **P1 còn lại (8 mục):** `TR-AUD-031`, `TR-AUD-041`, `TR-AUD-044` .. `TR-AUD-049`<br>**P2 còn lại (25 mục):** `TR-AUD-055`, `TR-AUD-057` .. `TR-AUD-060`, `TR-AUD-063`, `TR-AUD-064`, `TR-AUD-066` .. `TR-AUD-073`, `TR-AUD-075` .. `TR-AUD-083`, `TR-AUD-085` | **P2** (`FlatBiDir` A\*), **P3** (Async `.poi`), **P4** (`u64[64]` + AVX2 `NaturalSpawner` + SoA Potential), **P5** (Java `long[64]` Collide + `RandomTick`), **P6** (De-JNI + `NearestLiving` + `getProfiler`), **P7** (Predictive Gov v2 + IO Shield), **P8C/D** (8 GB RAM Gov + SMP Tracker), **P12** (phần 5 bản Java); Test **`T-09`..`T-12`**, **`T-14`** | `0` P1 mở; xóa toàn bộ 13 dead JNI exports & chuyển sạch 11–12 negative-ROI exports sang Pure Java 21; Spark kiểm chứng giảm `>= 25%` `tickServer` trên `ihp3`/`ntm`/`create-only`; `World A->B × 10` 0 leak; `InstanceBytecodeCompatTest` 9/9 blind spots đóng *(cập nhật tài liệu chi tiết theo dõi ở M2)*. |
+| **Milestone 0 (`v2.0.1` — Pre-Release Safety & Parity Hotfix)** | **CHẶN PHÁT HÀNH:** Vá toàn bộ 12 `P0-Critical` + nhóm `P1-High` an toàn/bộ nhớ/gameplay/Lithium/AVX2 + thắng lợi tức thì (`P1`, `P9`, `P10`) | **12/12 P0:** `TR-AUD-001` .. `TR-AUD-012`<br>**P1 Khẩn cấp (37 mục):** `TR-AUD-013` .. `TR-AUD-030`, `TR-AUD-032` .. `TR-AUD-040`, `TR-AUD-042`, `TR-AUD-043`, `TR-AUD-050` .. `TR-AUD-054`, **`TR-AUD-099`**, **`TR-AUD-100`**, **`TR-AUD-101`**<br>**P2 An toàn (7 mục):** `TR-AUD-056`, `TR-AUD-061`, `TR-AUD-062`, `TR-AUD-065`, `TR-AUD-074`, `TR-AUD-084`, **`TR-AUD-102`** | **P1** (AVX2 dispatch), **P8A/B** (ABI v2 + Alias guard + Re-entrancy + ServerThreadQueue + Win DLL loader), **P9** (`Regrowth`), **P10** (`APT`/`CSA` log spam); Test **`T-01`..`T-08`**, **`T-13`** | `0` P0 mở; `ABI_VERSION=2`; `0` alias UB / `0` re-entrancy clobber; 4/4 quad-JVM DLL race PASS; 0 data loss HBM Rad/TileEntity; Create upward chute PASS; `ExplosionDDA` AVX2 `>= 1.6x` Java; **tái chạy Mass-Scale S1–S5 đạt `5/5 PASS` dưới Supreme Law** (`>= 18 TPS`, **`0` `DIRECT_LEAK_OVERFLOW`**, **`23/23` dynamic + `1/1` static ASM PASS**, **`0` hồi quy với Default Lithium `0.15.4`**); `runServer` headless smoke test PASS trên 3 modpack; `debug.log` giảm `>85%`. |
+| **Milestone 1 (`v2.1.0` — Core Rust AVX2 & Vanilla TPS Flagship — Người dùng đã PHÊ DUYỆT `P1`–`P6`)** | **Core-First Engine:** Triển khai toàn bộ **Top 5 Core-First Proposals (`P1`–`P6`, đã được người dùng phê duyệt)** + De-JNI negative-ROI + Hiệp lực `ImmersiveOptimization` & `ForgeRust` + 5 Idle-Loop Killers | **P1 còn lại (8 mục):** `TR-AUD-031`, `TR-AUD-041`, `TR-AUD-044` .. `TR-AUD-049`<br>**P2 còn lại (25 mục):** `TR-AUD-055`, `TR-AUD-057` .. `TR-AUD-060`, `TR-AUD-063`, `TR-AUD-064`, `TR-AUD-066` .. `TR-AUD-073`, `TR-AUD-075` .. `TR-AUD-083`, `TR-AUD-085` | **Đã phê duyệt: `P1`–`P6`** (`P2` `FlatBiDir` A\*, `P3` Async `.poi`, `P4` `u64[64]` + AVX2 `NaturalSpawner` + SoA Potential, `P5` Java `long[64]` Collide + `RandomTick`, `P6` De-JNI + Section-Scoped Push/Merge + `NearestLiving` + `getProfiler`), **P7** (Predictive Gov v2 + IO Shield), **P8C/D** (8 GB RAM Gov + SMP Tracker), **P12** (5 bản Java); Test **`T-09`..`T-12`**, **`T-14`** | `0` P1 mở; xóa toàn bộ 13 dead JNI exports & chuyển sạch 11–12 negative-ROI exports sang Pure Java 21; Spark kiểm chứng giảm `>= 25%` `tickServer` trên `ihp3`/`ntm`/`create-only` và dương tốc độ cùng Default Lithium `0.15.4`; `World A->B × 10` 0 leak; `InstanceBytecodeCompatTest` 9/9 blind spots đóng *(cập nhật tài liệu chi tiết theo dõi ở M2)*. |
 | **Milestone 2 (`v3.0.0` — Deep Ecosystem & Optional Native Extensions)** | **Mở rộng Native chuyên sâu:** Dual-Layer `FluidLogged` + `ForgeRust LazyTickPositionSet` Coalescer + Client Rust AVX2 Acoustic DDA + Đánh bóng toàn bộ P3 & CI Gates | **Toàn bộ P3 còn lại (13 mục):** `TR-AUD-086` .. `TR-AUD-098` *(riêng `TR-AUD-086` giữ làm Create 6.0.10 parity doc)* | **P11** (`FluidLogged` Dual-Layer + `LazyTickPositionSet`), **P12** (Client Rust AVX2 `SoundPhysics` opt-in), CI chaos + JNI-crossover Criterion/JMH gates | Gỡ stand-down `FluidLogged` trên `ihp3` với 0 lỗi tràn khối fluidlogged; cắt `>= 50%` `LazyTickPositionSet` khi lũ trên `create-only`; Client Acoustic opt-in giảm `>= 70%` audio CPU và giữ `0` client ref trên Dedicated Server; 100% CI chaos/parity/perf-regression gates tự động. |
 
 ### 8.2 Checklist Thực thi Bắt buộc cho Milestone 0 (`v2.0.1` — Release Blocker Checklist)
 
-1. **[ ] Rust FFI & ABI v2 (`TR-AUD-001`, `013`, `016`, `019`, `024`–`028`):**
+1. **[ ] Rust FFI, Pool & ABI v2 (`TR-AUD-001`, `013`, `016`, `019`, `024`–`028`, `056`, `102`):**
    - Tăng `ABI_VERSION = 2`; thêm `ffi::check_no_overlap(...)` trên 18/18 multi-buffer exports; kiểm tra `isReadOnly()` phía Java; thêm `OnceLock` runtime `#[target_feature(enable = "avx2", enable = "fma")]` (`P1`).
-   - Kiểm tra `.is_finite()` đầu vào/ra cho `pipes_solver::solve_network` (`flows`, `net_inflow`, `cap>=0`, crest), `obb_voxel`, `mek_heat`, `smog_stencil`, `nr_dda`; thêm kiểm tra biên bitfield `<=256`/`<=1024` (`explosion.rs`, `floodfill3d.rs`, `hbm_nuke.rs`); sửa `hbm_rad::with_world_ref` O(1) (`TR-AUD-021`).
-2. **[ ] Off-Heap Memory, Re-Entrancy, Concurrency & Windows Loader (`TR-AUD-002`, `003`, `014`, `015`, `017`, `018`, `030`, `038`, `039`, `040`):**
+   - Kiểm tra `.is_finite()` đầu vào/ra cho `pipes_solver::solve_network` (`flows`, `net_inflow`, `cap>=0`, `crest_floor`, `crest_pos`, `prime_allowance`), `obb_voxel`, `mek_heat`, `smog_stencil`, `nr_dda`; thêm kiểm tra biên bitfield `<=256`/`<=1024` (`explosion.rs`, `floodfill3d.rs`, `hbm_nuke.rs`); sửa `hbm_rad::with_world_ref` O(1) (`TR-AUD-021`); sửa race `Release/Acquire` ở `pool.rs` và kẹp mặc định `rustWorkerThreads = 1` trên CPU `<= 4` luồng (`TR-AUD-102`).
+2. **[ ] Off-Heap Memory, Re-Entrancy, Concurrency & Windows Loader (`TR-AUD-002`, `003`, `014`, `015`, `017`, `018`, `030`, `038`, `039`, `040`, `101`):**
    - Dời `NativeBridgeLoader.init()` sang `onConfigLoading` sau config bake; thêm `finally` xóa `staging` + tái sử dụng DLL đích khớp SHA-256 khi `AccessDeniedException`.
-   - Thêm `ServerThreadDisableQueue` xả đầu `ServerTickEvent.Pre`; sửa `PinnedDirectBuffer` tự làm tròn pow2 (`12288 -> 16384`, `5120 -> 8192`) + lease chống tái nhập; gắn `Cleaner` + CAS + `LOCAL.remove()` cho `DirectBufferPool`.
+   - Thêm `ServerThreadDisableQueue` xả đầu `ServerTickEvent.Pre`; sửa `PinnedDirectBuffer` tự làm tròn pow2 (`12288 -> 16384`, `5120 -> 8192`) + lease chống tái nhập; chặn tràn trần cap `pushInBuf > 1 MB` & gỡ/chia lô 4 TLS buffer của `CoreTrackerDiffEngine` (`TR-AUD-101`); gắn `Cleaner` + CAS + `LOCAL.remove()` cho `DirectBufferPool`.
    - Sửa `RuntimeFlags.MODULE_FLAGS` sang `AtomicBooleanArray`/`VarHandle`, `CoreVoxelGridBridge.stateCodeLut` sang `volatile`, xóa `scratchEntities/Items/Xp` trong `finally`, đổi `CableFacadesCache.CachedIndex.savedData` sang `WeakReference`, gỡ eager `.compat.*` trong `TickRust.java`.
-3. **[ ] Core Vanilla P0/P1 Parity & Security (`TR-AUD-004`, `005`, `006`, `007`, `032`–`037`):**
-   - Gỡ/sửa triệt để `ChunkMapTrackerMixin` ghost entities; sửa `LivingEntityPushMixin` (bảo toàn `Warden`/`IronGolem` `doPush`, `Team.CollisionRule`, lực 2×, cramming `>= maxCram`); sửa `ExplosionDdaMixin` (`shouldBlockExplode`, `EventHooks.getExplosionKnockback`, priority `1100`, đứng ngoài Sable SubLevel).
-   - Mở rộng Tier-0 Governor (coolant pumps/pipes/pylons/AMS/OxygenLoader/CryoFreezer/Piston/Beacon/Conduit/tamed pets/modded bosses), bỏ miễn trừ 64-block GUI, đổi `GovernorEntityMixin` sang `HEAD` cancellable.
+3. **[ ] Core Vanilla P0/P1 Parity, Security & Default Lithium `0.15.4` Coexistence (`TR-AUD-004`, `005`, `006`, `007`, `032`–`037`, `099`, `100`):**
+   - Gỡ/sửa triệt để `ChunkMapTrackerMixin` ghost entities; sửa `LivingEntityPushMixin` (bảo toàn `Warden`/`IronGolem` `doPush`, `Team.CollisionRule`, lực 2×, cramming `>= maxCram`); sửa `ExplosionDdaMixin` (`shouldBlockExplode`, `EventHooks.getExplosionKnockback`, `EntityBasedExplosionDamageCalculator`, `hasChunkAt`, priority `1100`, đứng ngoài Sable SubLevel).
+   - Xóa nhánh đi trên không khí phía trên mặt nước ở `voxel_grid.rs:988` + nâng ngưỡng `CoreAStarEngine.java:62` `48.0f -> 64.0f` (`TR-AUD-100`, tạm tắt mặc định `CORE_ASTAR_PATHFINDING` cho tới khi P2 hoàn tất).
+   - Áp dụng **targeted Lithium `0.15.4` stand-down (`TR-AUD-099`)**: đứng xuống `LivingEntityPushMixin`, `ExplosionDdaMixin`, `LivingEntityLosMixin` cho các quy tắc Default-ON của Lithium (`unpushable_cramming`, `fast_retrieval`, `world.explosions.*`, `world.raycast`), rate-limit `LevelTickBlockEntitiesClusterMixin` sort, và **chỉ đứng xuống `PathFinderMixin`/`ItemEntityMergeMixin` khi `LithiumConfig` báo opt-in `mixin.ai.pathing=true` hoặc `mixin.experimental.entity.item_entity_merging=true`**.
+   - Mở rộng Tier-0 Governor (coolant pumps/pipes/pylons/AMS/OxygenLoader/CryoFreezer/Piston/Beacon/Conduit/tamed pets/ElderGuardian/modded bosses), bỏ miễn trừ 64-block GUI, đổi `GovernorEntityMixin` sang `HEAD` cancellable.
    - Stand-down `ItemEntityMergeMixin` trên `GetItTogetherDrops` + sửa star-pair head; vá `SensingMixin`/`LivingEntityLosMixin` với `ImprovedMobs`/Sable/block-change; vá `PotentialCalculator` `distSq==0 -> +Inf`; vá `CollectingNeighborUpdaterMixin` redstone/Observer/key collision.
 4. **[ ] Heavy & Remaining Compat Data-Loss / Gameplay P0/P1 (`TR-AUD-008`–`012`, `022`, `023`, `042`, `043`, `050`–`054`, `074`):**
    - Sửa `HbmCompatBootstrap.onServerStopping()` gọi `uninstallAndFlush()`, móc `ChunkEvent.Load/Unload` + `LevelEvent.Save/Unload` + MUT stand-down + `RadiationWalls.isWall` + `Protection.gate` cho HBM VNT & MK5 + xóa dòng 72 trong `TileEntityLoadedBaseMixin` + thêm `share >= total` trong `DistributionMixin`.
-   - Xóa `!this.canPickUpItems` trong `ChuteBlockEntityMixin`; sửa `CreateFluidGuard` impact tick; sửa `SubLevelEntityCollisionMixin` giữ `worldMotion`; bỏ trần 64 fluid & FIFO `evictionRing` trong `FlowingFluids` + đảo dấu `!` trong `isBlockedByNoRandomTicks`; vá 3 đồng hồ `DivineRpgTickerMixin`, `BurntRainCacheMixin`, và `AdAstraGravityCache`.
-5. **[ ] Instant High-ROI Wins & Gate Verification (`P9`, `P10`, `T-01`..`T-08`, `T-13`):**
+   - **Xóa bỏ `ChuteBlockEntityMixin.java`** (gỡ khỏi `src/`, `tickrust.mixins.json`, `TickRustMixinPlugin` vì Create 6.0.10 `findEntities(F)V` `bc 0..42` đã có sẵn guard `bottomPullDistance <= 0.0f && !getItem().isEmpty()`); sửa `CreateFluidGuard` impact tick; sửa `SubLevelEntityCollisionMixin` giữ `worldMotion`; bỏ trần 64 fluid & FIFO `evictionRing` trong `FlowingFluids` + đảo dấu `!` trong `isBlockedByNoRandomTicks`; vá 3 đồng hồ `DivineRpgTickerMixin`, `BurntRainCacheMixin`, và `AdAstraGravityCache`.
+5. **[ ] Instant High-ROI Wins & Gate Verification (`P9`, `P10`, `T-01`..`T-08`, `T-13`, Mass-Scale Supreme Law Re-Run):**
    - Triển khai `P9` (`Regrowth` `(0,0,0)` & `RegrowthCompat` POI guard) và `P10` (`APT`/`CSA` Log4j2 spam guard).
-   - Sửa ABI `ChaosStressSandboxTest` (`TR-AUD-084`), thêm bộ kiểm thử `T-01`..`T-08`, và xác minh khởi chạy thực `runServer` headless trên cả 3 modpack (`ntm-1-21-1`, `ihp3`, `create-only`).
+   - Sửa ABI `ChaosStressSandboxTest` (`TR-AUD-084`), thêm bộ kiểm thử `T-01`..`T-08`, tái chạy **Mass-Scale Sandbox S1–S5 đạt `5/5 PASS` dưới Supreme Law** (`0` `DIRECT_LEAK_OVERFLOW`, `23/23` dynamic + `1/1` static ASM PASS, `0` hồi quy Lithium), và xác minh khởi chạy thực `runServer` headless trên cả 3 modpack (`ntm-1-21-1`, `ihp3`, `create-only`).
+
+
+---
+
+## 9. Tái Kiểm toán Phản ánh Benchmark Người dùng (`v1.0.1` vs `v2.0.0`) & Mô phỏng Mass-Scale (10 → 20.000 Đối tượng)
+
+> **KẾT LUẬN TỔNG QUÁT VÒNG 2 (LUẬT CHẤM TỐI THƯỢNG — SUPREME LAW):**
+> - **Phản ánh người dùng trên `v1.0.1` (`17a2e7c`):** **3 / 3 điểm đều ĐÚNG 100%** khi đối chiếu mã nguồn gốc (`git show 17a2e7c`), và sang `v2.0.0` nhiều nguyên nhân gốc vẫn tồn tại hoặc biến dạng thành hồi quy mới (gây hồi quy đo trực tiếp **`+2.532 ms` / `0.65×`** ở `2,000` Husks và **`+2.297 ms` / `0.74×`** ở `5,700` thực thể hỗn hợp khi đi cùng Default Lithium NeoForge `0.15.4`, `TR-AUD-099`).
+> - **Mô phỏng Mass-Scale (`10 → 20.000` đối tượng, 5 kịch bản trên i5-7300HQ 4C/4T + 8 GB RAM, `-Xmx4G -XX:MaxDirectMemorySize=512m`):** **`0 / 5` kịch bản ĐẠT (`FAIL (GAMEPLAY_BROKEN + DIRECT_LEAK_OVERFLOW + TPS/STABILITY FAILURES)`)** — **`21 / 23` dynamic runtime parity probes FAIL** + **`1 / 1` ASM static bytecode check FAIL** (`STATIC-BYTECODE-5.4`); **100% Scenario 1 (9/9)**, **100% Scenario 5 (12/12)**, `2C-20k All-Pushable`, và `S3 DeadRust 10k × P8/P20` đều **`FAIL (DIRECT_LEAK_OVERFLOW)`**; và 0 JVM crash / 0 Rust panic.
+
+---
+
+### 9.1 Đối chiếu Pháp y Phản ánh Người dùng (`v1.0.1` `17a2e7c` vs `v2.0.0`) & Ma trận Lithium `0.15.4`
+
+#### 9.1.1 Ma trận Kiểm chứng 3 Phản ánh Benchmark Người dùng (`git show 17a2e7c` vs `v2.0.0` Working Tree)
+
+| Điểm Phản ánh Người dùng (trên `v1.0.1`) | Xác nhận ở `v1.0.1` (`17a2e7c`)? | Trạng thái ở `v2.0.0` | Nguyên nhân Gốc & Bằng chứng Định lượng ở `v2.0.0` |
+| :--- | :--- | :--- | :--- |
+| **1A. `CoreAStarEngine` `maxRange > 32` loại bỏ Zombies/Husks (`follow_range=35`)** | **100% XÁC NHẬN** (`17a2e7c:.../CoreAStarEngine.java:50` `maxRange > 32.0f`; chỉ nhận **`1.8%`** Hard Zombies) | **SỬA MỘT PHẦN (`32.0f -> 48.0f`)** | `CoreAStarEngine.java:62` cho phép Zombie/Husk thường (`35.0`, tăng lên **`65.4%`**), **nhưng VẪN loại** ~50% `Villager`/`Blaze` (`48.0 ± 11.5%`, Probe `1.2`: `50.4%`), ≤33% Hard bonus `Zombie`/`Husk`/`Drowned`/`ZombifiedPiglin` (`61.96–97.55`), `100%` `EnderMan` (`64.0`), `dy > 24` (`L81`), `targets.size() != 1` (`L59`), và `Spider`/`IronGolem`/`Warden`/`WitherSkeleton` (`W > 1.0f \|\| H > 2.1f`) (`TR-AUD-100`). |
+| **1B. `CoreAStarEngine` chậm hơn `10–13.5%` (`211.8 vs 192.7 ms`) do `evaluator.getPathType(mob, new BlockPos(...))`** | **100% XÁC NHẬN** (`17a2e7c:.../CoreAStarEngine.java:137-149`, `L145` cấp phát tới `64×24×64 = 98,304` `new BlockPos` [`L25-26,92`], `L151` gọi `nativeCoreSolveAStar`; `astar.rs:222-224` cấp phát 3 Rust `Vec` tới `~884 KB`/lần) | **BỎ LỖI CŨ, THAY BẰNG 3 HỒI QUY MỚI** | (i) **`PinnedDirectBuffer(12288)` non-pow2 trap** (`CoreAStarEngine.java:26,30,103` + `PinnedDirectBuffer.java:31-35`) cấp phát 1 `DirectByteBuffer` 12 KiB mới trên **MỌI LẦN GỌI A\*** (`+46.9 MB/s` ở `1B`, `TR-AUD-018`); (ii) **~97% fallback + double A\* work** (`voxel_grid.rs:569,810,858-860`, Spark `aq3DM173ln`: `PathFinder = 2,352 ms` vs `CoreAStarEngine = 68 ms`; `1B-fb` tụt còn `1.24×`); (iii) `PathNavigationRegion` đã bị cấp phát trước khi `PathFinderMixin` chạy (`PathNavigation.java:168`). Ngoài ra `astar.rs` (433L) vẫn là dead code (`TR-AUD-055`). |
+| **2A. `NearestLivingEntitySensorMixin` + `CoreEntitySpatialEngine` quét tuyến tính `O(N)` thay vì chunk sections** | **100% XÁC NHẬN** (`17a2e7c:.../CoreEntitySpatialEngine.java` 257L: `L100-122` `tryQueryNearestLiving` quét `snap.livingEntities` tại `L113-119` [`O(N^2)`]; `L190-210` `rebuild` quét `level.getAllEntities()` tại `L197` + cấp phát lambda `EntitySelector.pushableBy(e).test(e)` tại `L205`) | **SỬA NỬA VỜI / VẪN `O(N_all)` MỖI TICK** | `tryQueryNearestLiving` bị xóa ruột thành `return null;` (`L177-179`) nhưng **`NearestLivingEntitySensorMixin` vẫn bị tiêm vô ích** (`TR-AUD-090`). **NGHIÊM TRỌNG:** `CoreEntitySpatialEngine.rebuild` (`L454`) **VẪN duyệt tuyến tính `level.getAllEntities()` toàn chiều MỖI TICK** thay vì `EntitySectionStorage`, tự đốt `648–736 ms` trên Spark so với `92–220 ms` Vanilla `pushEntities`. |
+| **2B. `spatial.rs` dựng lại `FxHashMap` vô hướng mỗi tick; chuồng `1,000` cừu `5×5` không đổi (`28.2 -> 28.0 ms`, `1.01×`)** | **100% XÁC NHẬN** (`17a2e7c:.../spatial.rs:38-46,88-96`: 7 `Vec::with_capacity` `L38-44`, `FxHashMap<i64, Vec<u32>>` `L46`, `grid.entry(...).or_default().push(...)` `L91-93`; `L99` là `seen_stamp`) | **HẾT ALLOC, VẪN CHẬM (`0.61×` vs JAVA)** | `v2.0.0` viết lại `spatial.rs:34-174` thành bảng băm mở `thread_local!` `PushScratch` (0 heap alloc sau warmup), **NHƯNG**: (i) gọi `f64::floor()` 12×/entity -> `12,000` lời gọi DLL ngoài `ucrtbase!floor`/tick, làm Rust chậm hơn Java 21 Spatial Hash **`0.49×–0.61×`** (`481.6 vs 295.7 µs` ở `N=1,024`, `TR-AUD-013`); (ii) `1,000` cừu trong hố `5×5` chỉ chiếm `3×1×3 = 9` ô 2-block nên cả Vanilla lẫn Rust vẫn chạy **`O(K^2) ≈ 500k–1M` phép kiểm tra AABB** (trong game thật `Entity.move`/`BlockCollisions` & `hurt` chi phối, lý giải mức `28.2 -> 28.0 ms` của người dùng). |
+| **2C. Ghép cặp Lithium `0.15.4` trên `2,000` husks cộng thêm `+18.8 ms` (`223.9 -> 242.7 ms`)** | **100% XÁC NHẬN** (xác minh `javap -p -c` trên `lithium-neoforge-0.15.4+mc1.21.1.jar`) | **VẪN HỒI QUY VỚI LITHIUM `0.15.4` Ở `v2.0.0`** | Đo không reflection ở Rev 2: `2B_2000Husks` hồi quy **`+2.532 ms` (`0.65×` vs Lithium)**; `2B_World` (`5,700` ent) hồi quy **`+2.297 ms` (`0.74×` vs Lithium; `+3.845 ms` chậm hơn Vanilla!)** do 7 quy tắc Default-ON của Lithium bị đè bởi `level.getAllEntities()` + JNI + `ucrtbase!floor` + `HEAD` cancel (`TR-AUD-099`). |
+| **3. Dead code: `CoreTrackerDiffEngine` không được gọi từ `ChunkMapTrackerMixin`** | **100% XÁC NHẬN** (`ChunkMapTrackerMixin` ở `17a2e7c` thậm chí không import `CoreTrackerDiffEngine`) | **NỐI MỘT PHẦN, RUST KERNEL VẪN CHẾT 100%** | `v2.0.0` chỉ nối `getPrecomputedPlayerHash()` (`ChunkMapTrackerMixin:55` -> gây P0 `TR-AUD-004`!) và `shouldCoalesceServerEntity()` (`ServerEntityCoalesceMixin:53` -> `TR-AUD-037`), còn **`computeVisibilityDeltas` / `nativeCoreTrackerDiff` / `tracker.rs` (102L) vẫn có 0 caller production** trong khi giữ 4 `ThreadLocal<PinnedDirectBuffer>` tĩnh (`TR-AUD-055`, `TR-AUD-101`). |
+
+#### 9.1.2 Bảng Tóm tắt `Attributes.FOLLOW_RANGE` & Hitbox Vanilla 1.21.1 (`neoforge-21.1.268-sources.jar`)
+
+*(Mọi `Mob` tự nhiên chạy `Mob.finalizeSpawn` [`Mob.java:1193-1200`] cộng `triangle(0.0, 0.11485)`; họ `Zombie` chạy thêm `Zombie.handleAttributes` [`Zombie.java:527-537`] nhân `(2.0..2.5)×` tới `33.3%` lượt spawn ở Hard.)*
+
+| Nhóm Mob Vanilla 1.21.1 | `FOLLOW_RANGE` Gốc | `FOLLOW_RANGE` Thực tế | Hitbox (`W × H`) | `v1.0.1` (`<=32`) | `v2.0.0` (`<=48`, `W<=1`, `H<=2.1`) |
+| :--- | ---: | ---: | :---: | :--- | :--- |
+| **Zombie / Husk / Drowned / ZombieVillager / ZombifiedPiglin** | `35.0` | `30.98–39.02`; Hard bonus **`61.96–97.55`** | `0.6 × 1.95` | **~97% BỊ LOẠI** (Probe `1.2`: `1.8%` nhận) | Thường OK (`65.4%` nhận); **Hard bonus (≤33%) BỊ LOẠI** |
+| **Villager / Blaze** | **`48.0`** | **`42.49–53.51`** | `0.6 × 1.95` / `1.8` | **100% BỊ LOẠI** | **~50% BỊ LOẠI** (Probe `1.2`: `50.4%` nhận) |
+| **EnderMan** | **`64.0`** | **`56.65–71.35`** | `0.6 × 2.9` | **100% BỊ LOẠI** | **100% BỊ LOẠI** (`H>2.1` & `R>48`) |
+| **Llama / Pillager / Fox** | `40.0` / `32.0` | `35.41–44.59` / `28.32–35.68` | `<=0.9 × 1.87` | `50%–100%` BỊ LOẠI | Được nhận |
+| **PolarBear / Spider / IronGolem / Ravager / Warden / WitherSkeleton** | `16.0–32.0` | `14.16–35.68` | `W>1` hoặc `H>2.1` | **100% BỊ LOẠI** | **100% BỊ LOẠI** |
+
+#### 9.1.3 Ma trận Tương tác Lithium NeoForge `0.15.4+mc1.21.1` (Default-ON vs Opt-In — Xác minh `javap -p -c`) & 3rd-Party Mods
+
+*(Xác minh trực tiếp trên `lithium-neoforge-0.15.4+mc1.21.1.jar` có mặt ở cả 3 instance `ntm-1-21-1`, `ihp3`, `create-only` với `config/lithium.properties` mặc định; `LithiumConfig.getEffectiveOptionForMixin` `bc 54..64` & `Option.isEnabledRecursive` `bc 0..32`.)*
+
+| Quy tắc Lithium `0.15.4` | Mặc định | Bytecode / Lớp Lithium | Tương tác với TickRust `v2.0.0` | Chính sách Vá Chuẩn (`TR-AUD-099`) |
+| :--- | :---: | :--- | :--- | :--- |
+| **`mixin.ai.pathing`** | **`false` (OFF)** | `BlockStatePathingCache`, `WalkNodeEvaluatorMixin`, `PathNodeCache` | **KHÔNG bật mặc định!** Hồi quy A\* dưới Default Lithium là do tự TickRust (`12288` leak + ~97% double-A\*). Chỉ xung đột khi user bật thủ công `true`. | **KHÔNG blanket stand-down!** Truy vấn `LithiumConfig` -> chỉ nhường khi opt-in `true`; tạm tắt `CORE_ASTAR_PATHFINDING` mặc định ở `v2.0.1` tới khi P2 xong. |
+| **`mixin.experimental`** (`item_entity_merging`) | **`false` (OFF)** | `ItemEntityMixin.consumeItemEntitiesForMerge` (`bc 0..163`, `ItemEntityList`) | **BỊ NGẮT MẠCH MẶC ĐỊNH** bởi `mixin.experimental=false`! Chỉ đụng `ItemEntityMergeMixin` khi user bật `mixin.experimental=true`. | **KHÔNG blanket stand-down cho Lithium!** Chỉ nhường Lithium khi `LithiumConfig` báo opt-in `true` (vẫn stand-down cho `GetItTogetherDrops`, `TR-AUD-033`). |
+| **`mixin.entity.fast_retrieval`** + **`collisions.unpushable_cramming`** + **`collections.entity_{by_type,filtering}`** | **`true` (ON)** | `EntitySectionStorageMixin.forEachInBox` (`bc 0..126`), `EntitySectionMixin.lithium$collectPushableEntities` (`bc 0..147`, `ReferenceMaskedList`) | **XUNG ĐỘT TRỰC TIẾP:** `CoreEntitySpatialEngine.rebuild` (`L454`) quét `level.getAllEntities()` + JNI + `ucrtbase!floor` và `LivingEntityPushMixin` hủy `HEAD`, gây **`+2.532 ms` (`0.65×`)** ở `2B` và **`+2.297 ms` (`0.74×`)** ở `2B-World`! | **Targeted stand-down `LivingEntityPushMixin`** khi nạp `lithium`, và thay `getAllEntities()` bằng duyệt `EntitySectionStorage` cục bộ (P6). |
+| **`mixin.world.explosions.{block_raycast,cache_exposure}`** | **`true` (ON)** | `ExplosionMixin.performRayCast`/`traverseBlock`/`returnCachedExposure` | `ExplosionDdaMixin` hủy `HEAD` để chạy quét lập phương eager + SSE2 `ucrtbase!floor` (`0.63×` vs Java) & bỏ `shouldBlockExplode`. | **Stand-down `ExplosionDdaMixin`** khi nạp `lithium` ở `v2.0.1` cho tới khi P1 AVX2 + lazy section lookup hoàn tất. |
+| **`mixin.world.raycast`** | **`true` (ON)** | `BlockGetterMixin.clip` (`bc 0..152`, chunk-cached section read) | `LivingEntityLosMixin` hủy `HEAD` để chạy JNI DDA chậm hơn Java `1.5×–3.1×`. | **Stand-down `LivingEntityLosMixin`** khi nạp `lithium` / chuyển sang Pure Java (P6). |
+| **`mixin.world.block_entity_ticking.sleeping`** | **`true` (ON)** | `sleeping/LevelMixin.shouldTickBlockPosFilterNull` | Đánh thức BE ngủ kích hoạt **`O(N log N)`** `blockEntityTickers.sort(...)` tại `LevelTickBlockEntitiesClusterMixin:59`. | Rate-limit sort tối đa 1 lần / 200 ticks (P6). |
+| **`mixin.alloc.entity_tracker`** + **`entity.inactive_navigations`** | **`true` (ON)** | `ChunkMap$TrackedEntityMixin`, `PathNavigationMixin` | `ChunkMapTrackerMixin` hủy `updatePlayers` gây P0 `19/19` ghost entities (`TR-AUD-004`). | Gỡ bỏ nhánh `ci.cancel()` trong `ChunkMapTrackerMixin`. |
+| *3rd-Party khác (`javap`)* | Mặc định | `ServerCore 1.5.19` / `ForgeRust 0.1.7.4` / `ModernFix 5.28.0` | `ServerCore` `ItemEntityMixin` giữ Y=`0.0` nhưng `activation_range` bóp trùng Governor; `ForgeRust` tối ưu BE/Tracker/Item nhưng TickRust vẫn quét `getAllEntities()`; **`ModernFix 5.28.0` sạch 0 xung đột Core**. | Thêm auto stand-down giữa Governor và `ServerCore` `activation_range`; tôn trọng `ForgeRust` (`P4`/`P8`). |
+
+---
+
+### 9.2 Mô phỏng Mass-Scale (10 → 20.000 Đối tượng) & Luật Chấm Tối thượng (Supreme Law)
+
+#### 9.2.1 Cấu hình Phần cứng, Chứng thực Nhị phân & Luật Chấm Tối thượng (`SimBootstrap.java:348-359`)
+
+- **Phần cứng & JVM:** Intel Core i5-7300HQ @ 2.50 GHz (4C/4T, AVX2/FMA `cpuMask=0x7`), GTX 1050 Mobile (4 GB), **8,075.6 MB RAM**; OpenJDK `21.0.13`; cờ đo chính xác: `-Xms256m -Xmx4G -XX:MaxDirectMemorySize=512m -XX:+UseG1GC`.
+- **Tệp thực thi thật:** `tickrust-2.0.0.jar` (`1,530,526 B`, SHA-256 `75045449...BB21D`) + `tickrust_native.dll` (`684,544 B`, `ABI=1`, SHA-256 `3BB15268...3B93`) + `neoforge-21.1.268.jar` + `pipesnphysics-3.4.0.jar` + ASM `ClassReader` trên `create-1.21.1-6.0.10.jar`.
+- **Vệ sinh vòng đo (Rev 2 — Zero Reflection):** Mọi vòng đo nóng loại bỏ 100% reflection (`super.setDeltaMovement`, `super.setPosRaw`, tái sử dụng `PathFinder` + dựng `PathNavigationRegion` mỗi lượt cho cả hai bên, chu kỳ nghỉ `ItemEntity.java:162` `(i + tick) % 40 == 0`); theo dõi off-heap qua `BufferPoolMXBean("direct")`, `TickRustNative.nativeArenaBytesEstimate()`, `PinnedDirectBuffer.totalPinnedBytes()`, `DirectBufferPool.pooledBytesEstimate()`, và `ClientRenderLoadSim` (~1.0–1.55 core tải đồ họa nền trên 4C/4T).
+- **Luật Chấm Tối thượng (Supreme Law):**
+  - `FAIL (TPS/STABILITY)`: Mean `> 100.0 ms` hoặc P95 `> 100.0 ms` (`TPS < 10.0`), hoặc crash/panic/watchdog (`max > 5,000 ms`).
+  - `FAIL (DIRECT_LEAK_OVERFLOW)`: Rò rỉ đơn điệu `DirectByteBuffer` không ghim (`directCountAfter > directCountBefore` & `directMbDelta >= 0.5 MB`, làm cạn `-XX:MaxDirectMemorySize=512m` nếu không có Full-GC cứu).
+  - `WARN (DEGRADED)`: `55.6 < max(Mean, P95) <= 100.0 ms` (`10.0 <= TPS < 18.0`), không rò rỉ/crash.
+  - `PASS (STABLE)`: `max(Mean, P95) <= 55.6 ms` (`TPS >= 18.0`), 0 rò rỉ, 0 crash/panic.
+  - **Gameplay Parity Gate:** `PASS` **CHỈ KHI** `0` lỗi gameplay; **BẤT KỲ** sai lệch nào (kể cả ở `20.00 TPS`) => **`FAIL (GAMEPLAY_BROKEN)`**. **Combined Verdict = `PASS` chỉ khi ĐỒNG THỜI đạt cả Stability & Parity.**
+
+#### 9.2.2 Scenario 1 — Pathfinding (`CoreAStarEngine` + `CoreVoxelGridBridge` + `nativeCoreVoxelSolveAStar`)
+*Peak OS WorkingSet: `877.30 MB`, Peak Private: `921.90 MB`, ExitCode: `0`, Panics: `0`, FinalHandles: `0` (nhịp repath 10%: `2 / 20 / 40 / 200 / 1,000` mỗi tick).*
+
+| Case / Tier | Variant | Batch/t | Mean MSPT | P50 | P95 | P99 / Max | TPS (Mean / P95) | Speedup | Direct Buf Δ (`cnt`, `MB`) | Rust Off-Heap | Stability Verdict | Parity Verdict | Combined Verdict |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | :---: | ---: | :--- | :--- | :--- |
+| **1A** `400` Husks (`R=20`, Open+Maze) | Vanilla | 40 | 14.048 ms | 13.892 | 15.545 | 27.570 | 20.00 / 20.00 | 1.00× | `-208` (`-2.41 MB`) | 0.02 MB | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **1A** `400` Husks (`R=20`, Open+Maze) | **TickRust v2** (`98.8%` hit) | 40 | **1.877 ms** | 1.596 | 2.667 | 3.167 | 20.00 / 20.00 | **7.49×** | **`+2400` (`+28.13 MB`)** | 0.43 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1B** `2,000` Husks (`R=24`, Open+Maze) | Vanilla | 200 | 90.372 ms | 86.933 | 117.125 | 124.750 | 11.07 / 8.54 | 1.00× | `0` (`+0.00 MB`) | 0.43 MB | `FAIL (TPS/STABILITY)` | `PASS` (ref) | `FAIL` |
+| **1B** `2,000` Husks (`R=24`, Open+Maze) | **TickRust v2** (`99.0%` hit) | 200 | **8.854 ms** | 8.728 | 10.408 | 10.851 | 20.00 / 20.00 | **10.21×** | **`+7000` (`+82.03 MB`)** | 0.43 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1B-alt** `2,000` Husks (`R=24`, Mixed/Trapped, `acc=1`) | Vanilla | 200 | 64.299 ms | 63.333 | 70.952 | 91.988 | 15.55 / 14.09 | 1.00× | GC (`9004->4`) | 0.43 MB | `WARN (DEGRADED)` | `PASS` (ref) | `WARN` |
+| **1B-alt** `2,000` Husks (`R=24`, Mixed/Trapped, `acc=1`) | **TickRust v2** (`54.4%` hit) | 200 | **18.618 ms** | 18.290 | 20.549 | 24.443 | 20.00 / 20.00 | **3.45×** | **`+5400` (`+63.28 MB`)** | 0.59 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1B-fb** `2,000` Husks (`R=24`, HighFallback 85% Base) | Vanilla | 200 | 25.907 ms | 25.578 | 30.999 | 44.268 | 20.00 / 20.00 | 1.00× | GC (`7205->5`) | 0.59 MB | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **1B-fb** `2,000` Husks (`R=24`, HighFallback 85% Base) | **TickRust v2** (`15.0%` hit) | 200 | **20.922 ms** | 20.783 | 22.567 | 22.999 | 20.00 / 20.00 | **1.24×** | **`+6000` (`+70.31 MB`)** | 0.39 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1C** `2,000` Zombies (`R=35` Hard Dist.) | Vanilla | 200 | 51.658 ms | 55.294 | 63.155 | 65.550 | 19.36 / 15.83 | 1.00× | GC (`8006->5`) | 0.39 MB | `WARN (DEGRADED)` | `PASS` (ref) | `WARN` |
+| **1C** `2,000` Zombies (`R=35` Hard Dist.) | **TickRust v2** (`66.3%` hit) | 200 | **25.505 ms** | 26.774 | 36.645 | 37.007 | 20.00 / 20.00 | **2.03×** | **`+4047` (`+47.43 MB`)** | 0.28 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1D-Tens** `20` Mixed (`10%` = 2/t) | Vanilla / **TickRust v2** | 2 | 0.622 / **0.172 ms** | 0.314 / 0.155 | 1.981 / 0.448 | 2.309 / 0.556 | 20.00 / 20.00 | **3.62×** | **`+216` (`+2.53 MB`)** | 0.12 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1D-Hundreds** `200` Mixed (`10%` = 20/t) | Vanilla / **TickRust v2** | 20 | 6.291 / **1.690 ms** | 6.235 / 1.670 | 6.798 / 1.926 | 7.849 / 2.123 | 20.00 / 20.00 | **3.72×** | **`+1080` (`+12.66 MB`)** | 0.53 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1D-Thousands** `2,000` Mixed (`10%` = 200/t) | Vanilla / **TickRust v2** | 200 | 65.952 / **18.506 ms** | 66.293 / 18.127 | 72.803 / 21.398 | 73.362 / 21.780 | 20.00 / 20.00 | **3.56×** | **`+5400` (`+63.28 MB`)** | 0.59 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **1D-10k** `10,000` Mixed (`10%` = 1,000/t) | Vanilla / **TickRust v2** | 1000 | 354.280 / **102.048 ms** | 352.578 / 97.318 | 418.823 / **149.685** | 418.823 / 149.685 | **9.80 / 6.68** | **3.47×** | **`+2055` (`+24.08 MB`, post-GC)** | 0.59 MB | **`FAIL (TPS/STABILITY)`** | **`FAIL`** | **`FAIL (TPS + LEAK + GAMEPLAY)`** |
+
+#### 9.2.3 Scenario 2 — Entity Spatial / Cramming / Sensor & Default Lithium `0.15.4` Coexistence (Reflection-Free)
+*Peak OS WorkingSet: `484.18 MB`, Peak Private: `520.77 MB`, ExitCode: `0`, Panics: `0`, FinalHandles: `0`.*
+
+| Case / Tier | Variant | Mean MSPT | P50 | P95 | P99 / Max | TPS (Mean / P95) | Speedup vs Base | Direct Buf Δ (`cnt`, `MB`) | Rust Off-Heap | Stability Verdict | Parity Verdict | Combined Verdict |
+| :--- | :--- | ---: | ---: | ---: | ---: | :---: | ---: | :---: | ---: | :--- | :--- | :--- |
+| **2A** `1,000` Sheep in `5×5` Pit | Vanilla | 80.084 ms | 70.672 | 152.348 | 154.036 | 12.49 / 6.56 | 1.00× | `0` (`+0.00 MB`) | 0.00 MB | `FAIL (TPS/STABILITY)` | `PASS` (ref) | `FAIL` |
+| **2A** `1,000` Sheep in `5×5` Pit | **TickRust v2** | **22.965 ms** | 12.347 | **69.959** | **109.158** | 20.00 / **14.29** | **3.49×** | `0` (`+0.00 MB`) | 0.09 MB | **`WARN (DEGRADED)`** | **`FAIL`** (6/7) | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2B** `2,000` Husks Spread (`totalEnt=2,400`) | Vanilla | 7.135 ms | 3.919 | 29.855 | 40.076 | 20.00 / 20.00 | 1.00× | `0` (`+0.00 MB`) | 0.00 MB | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **2B** `2,000` Husks Spread (`totalEnt=2,400`) | Default Lithium `0.15.4` | **4.679 ms** | 1.930 | 11.351 | 58.103 | 20.00 / 20.00 | 1.52× vs Van | `0` (`+0.00 MB`) | 0.00 MB | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **2B** `2,000` Husks Spread (`totalEnt=2,400`) | **TickRust v2** alone | **8.303 ms** | 3.256 | 30.353 | 80.833 | 20.00 / 20.00 | **0.86× vs Van** | `0` (`+0.00 MB`) | 0.20 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2B** `2,000` Husks Spread (`totalEnt=2,400`) | **Lithium + TickRust v2** | **7.211 ms** | 3.740 | 24.245 | 43.565 | 20.00 / 20.00 | **`0.65×` (`+2.53 ms` vs Lith!)** | `0` (`+0.00 MB`) | 0.20 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2B-World** `2k` Active + `3k` Inert (`totalEnt=5,700`) | Vanilla | 5.062 ms | 4.675 | 7.482 | 10.805 | 20.00 / 20.00 | 1.00× | `0` (`+0.00 MB`) | 0.00 MB | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **2B-World** `2k` Active + `3k` Inert (`totalEnt=5,700`) | Default Lithium `0.15.4` | 6.610 ms | 4.393 | 18.519 | 37.657 | 20.00 / 20.00 | 0.77× vs Van | `0` (`+0.00 MB`) | 0.00 MB | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **2B-World** `2k` Active + `3k` Inert (`totalEnt=5,700`) | **TickRust v2** alone | **9.491 ms** | 4.974 | 33.287 | 67.761 | 20.00 / 20.00 | **0.53× vs Van** | `0` (`+0.00 MB`) | 0.39 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2B-World** `2k` Active + `3k` Inert (`totalEnt=5,700`) | **Lithium + TickRust v2** | **8.907 ms** | 4.789 | 32.842 | 46.446 | 20.00 / 20.00 | **`0.74×` (`+2.30 ms` vs Lith!)** | `0` (`+0.00 MB`) | 0.39 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Spread** `N=20` (14 liv / 4 it / 2 xp) | Vanilla / **TickRust v2** | 0.015 / **0.037 ms** | 0.003 / 0.006 | 0.012 / 0.082 | 0.762 / 1.387 | 20.00 / 20.00 | **0.40× (SLOWER)** | `0` (`+0.00 MB`) | 0.00 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Spread** `N=200` (140/40/20) | Vanilla / **TickRust v2** | 0.088 / **0.129 ms** | 0.047 / 0.067 | 0.252 / 0.232 | 1.260 / 2.532 | 20.00 / 20.00 | **0.68× (SLOWER)** | `0` (`+0.00 MB`) | 0.02 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Spread** `N=2,000` (1400/400/200) | Vanilla / **TickRust v2** | 2.090 / **1.938 ms** | 1.546 / 0.850 | 3.935 / 1.454 | 17.867 / 34.150 | 20.00 / 20.00 | 1.08× | `0` (`+0.00 MB`) | 0.18 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Spread** `N=10,000` (7k/2k/1k) | Vanilla / **TickRust v2** | 30.338 / **7.041 ms** | 25.791 / 6.280 | 57.036 / 10.650 | 64.971 / 15.930 | 20.00 / 20.00 | 4.31× | `0` (`+0.00 MB`) | 0.83 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Spread** `N=20,000` (14k/4k/2k) | Vanilla / **TickRust v2** | 51.952 / **11.520 ms** | 47.543 / 10.417 | 86.084 / 15.950 | 116.914 / 23.832 | 20.00 / 20.00 | 4.51× | `0` (`+0.00 MB`) | 1.66 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Spread** `N=20,000` **All-Pushable** | Vanilla / **TickRust v2** | 55.599 / **11.308 ms** | 66.226 / 10.564 | 73.431 / 13.820 | 73.637 / 29.488 | 20.00 / 20.00 | 4.92× | **`+20` (`+21.36 MB`)** | 0.50 MB | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **2C-Clustered** `N=20` Pit | Vanilla / **TickRust v2** | 0.003 / **0.003 ms** | 0.003 / 0.003 | 0.003 / 0.003 | 0.006 / 0.006 | 20.00 / 20.00 | **0.81× (SLOWER)** | `0` (`+0.00 MB`) | 0.00 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Clustered** `N=200` Pit | Vanilla / **TickRust v2** | 0.325 / **0.052 ms** | 0.321 / 0.052 | 0.354 / 0.055 | 0.447 / 0.068 | 20.00 / 20.00 | 6.23× | `0` (`+0.00 MB`) | 0.02 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Clustered** `N=2,000` Pit | Vanilla / **TickRust v2** | 37.252 / **3.906 ms** | 36.287 / 3.876 | 44.422 / 4.205 | 46.046 / 4.208 | 20.00 / 20.00 | 9.54× | `0` (`+0.00 MB`) | 0.18 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **2C-Clustered** `N=10,000` Pit | Vanilla / **TickRust v2** | 1268.780 / **103.676 ms** | 1228.736 / 102.869 | 1662.954 / **119.738** | 1662.954 / 119.738 | **9.65 / 8.35** | 12.24× | `0` (`+0.00 MB`) | 0.83 MB | **`FAIL (TPS/STABILITY)`** | **`FAIL`** | **`FAIL (TPS + GAMEPLAY)`** |
+
+#### 9.2.4 Scenario 3 — Entity Visibility Tracking & Packet Coalescing (Reflection-Free)
+*Peak OS WorkingSet: `469.88 MB`, Peak Private: `505.51 MB`, ExitCode: `0`, Panics: `0`, FinalHandles: `0` (`LiveMixin` chậm hơn Vanilla ở **9 / 12** cấu hình!).*
+
+| Scale (`E × P`) | Vanilla Mean | **Live `ChunkMapTrackerMixin`** Mean (P95 / P99) | Live Mixin Speedup | **Dead `nativeCoreTrackerDiff`** Mean (P95) | Dead Rust Direct Δ | Stability Verdict (Live / Dead) | Parity Verdict | Combined Verdict |
+| :--- | ---: | ---: | ---: | ---: | :---: | :--- | :--- | :--- |
+| `E=20 × P=1` | 0.002 ms | **0.012 ms** (0.016 / 0.037) | **0.20× (SLOWER)** | 0.003 ms (0.003) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=20 × P=8` | 0.005 ms | **0.015 ms** (0.027 / 0.071) | **0.32× (SLOWER)** | 0.017 ms (0.025) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=20 × P=20` | 0.008 ms | **0.019 ms** (0.021 / 0.124) | **0.45× (SLOWER)** | 0.015 ms (0.020) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=200 × P=1` | 0.006 ms | **0.021 ms** (0.025 / 0.044) | **0.28× (SLOWER)** | 0.009 ms (0.016) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=200 × P=8` | 0.011 ms | **0.043 ms** (0.046 / 0.076) | **0.26× (SLOWER)** | 0.013 ms (0.018) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=200 × P=20` | 0.017 ms | **0.028 ms** (0.038 / 0.135) | **0.61× (SLOWER)** | 0.020 ms (0.029) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=2,000 × P=1` | 0.093 ms | **0.089 ms** (0.149 / 0.217) | 1.04× | 0.048 ms (0.064) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=2,000 × P=8` | 0.157 ms | **0.168 ms** (0.172 / 0.189) | **0.94× (SLOWER)** | 0.093 ms (0.106) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=2,000 × P=20` | 0.260 ms | **0.327 ms** (0.360 / 0.387) | **0.80× (SLOWER)** | 0.183 ms (0.238) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=10,000 × P=1` | 1.085 ms | **0.706 ms** (1.040 / 1.173) | 1.54× | 0.066 ms (0.068) | `+0.00 MB` | `PASS` / `PASS` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| `E=10,000 × P=8` | 1.435 ms | **1.280 ms** (1.649 / 1.917) | 1.12× | 0.652 ms (0.906) | **`+30` (`+22.50 MB`)** | `PASS` / **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| `E=10,000 × P=20` | 1.969 ms | **2.051 ms** (2.233 / 2.242) | **0.96× (SLOWER)** | 1.072 ms (1.376) | **`+30` (`+22.50 MB`)** | `PASS` / **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+
+#### 9.2.5 Scenario 4 — Explosion 3D DDA (`CoreExplosionDdaEngine` + `nativeCoreExplosionDda`)
+*Peak OS WorkingSet: `593.91 MB`, Peak Private: `632.82 MB`, ExitCode: `0`, Panics: `0`, FinalHandles: `0`.*
+
+| Case / Scale | Variant | Mean MSPT | P50 | P95 | P99 / Max | TPS (Mean / P95) | Speedup | Direct Δ / Rust Off-Heap | Stability Verdict | Parity Verdict | Combined Verdict |
+| :--- | :--- | ---: | ---: | ---: | ---: | :---: | ---: | :---: | :--- | :--- | :--- |
+| **R=4 TNT** × `1` | Vanilla / **TickRust v2** | 2.020 / **0.970 ms** | 1.300 / 0.834 | 5.187 / 1.667 | 16.230 / 4.299 | 20.00 / 20.00 | 2.08× | `0` / 1.00 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **R=4 TNT** × `10` | Vanilla / **TickRust v2** | 10.544 / **5.336 ms** | 9.771 / 5.239 | 14.573 / 6.123 | 22.292 / 6.379 | 20.00 / 20.00 | 1.98× | `0` / 1.00 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **R=4 TNT** × `100` | Vanilla / **TickRust v2** | 127.092 / **60.346 ms** | 125.075 / 61.363 | 162.779 / **65.103** | 162.779 / 65.103 | **16.57 / 15.36** | 2.11× | `0` / 1.00 MB | **`WARN (DEGRADED)`** | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **R=4 TNT** × `1,000` | Vanilla / **TickRust v2** | 1254.868 / **621.397 ms** | 1247.331 / 597.289 | 1421.706 / **724.765** | 1421.706 / 724.765 | **1.61 / 1.38** | 2.02× | `0` / 1.00 MB | **`FAIL (TPS/STABILITY)`** | **`FAIL`** | **`FAIL (TPS + GAMEPLAY)`** |
+| **R=8 NTM** × `1` | Vanilla / **TickRust v2** | 1.717 / **1.592 ms** | 1.605 / 1.486 | 2.391 / 1.862 | 3.178 / 4.919 | 20.00 / 20.00 | 1.08× | `0` / 1.00 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **R=8 NTM** × `10` | Vanilla / **TickRust v2** | 16.621 / **14.485 ms** | 15.994 / 14.094 | 20.233 / 16.546 | 21.945 / 17.304 | 20.00 / 20.00 | 1.15× | `0` / 1.00 MB | `PASS (STABLE)` | **`FAIL`** | **`FAIL (GAMEPLAY_BROKEN)`** |
+| **R=8 NTM** × `100` | Vanilla / **TickRust v2** | 215.369 / **153.015 ms** | 173.739 / 156.155 | 410.408 / **169.112** | 410.408 / 169.112 | **6.54 / 5.91** | 1.41× | `0` / 1.00 MB | **`FAIL (TPS/STABILITY)`** | **`FAIL`** | **`FAIL (TPS + GAMEPLAY)`** |
+| **R=8 NTM** × `1,000` | Vanilla / **TickRust v2** | 1878.569 / **1424.608 ms** | 1758.891 / 1395.188 | 2185.454 / **1520.153** | 2185.454 / 1520.153 | **0.70 / 0.66** | 1.32× | `0` / 1.00 MB | **`FAIL (TPS/STABILITY)`** | **`FAIL`** | **`FAIL (TPS + GAMEPLAY)`** |
+
+#### 9.2.6 Scenario 5 — Extreme Composite Server Tick (4C/4T i5-7300HQ + 8 GB RAM Budget, Reflection-Free)
+*Peak OS WorkingSet: `561.73 MB`, Peak Private: `854.11 MB`, ExitCode: `0`, Panics: `0`, FinalHandles: `0` (TOÀN BỘ 12/12 cấu hình TickRust đều **`FAIL (DIRECT_LEAK_OVERFLOW)`**).*
+
+| Composite Tier | Mode | BG Load (Cores) | Mean MSPT | P50 | P95 | P99 / Max | TPS (Mean / P95) | Direct Buf Δ (`cnt`, `MB`) | Rust Off-Heap | Gov Pressure & Measured Skips | Stability Verdict | Parity Verdict | Combined Verdict |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | ---: | :--- | :--- | :--- | :--- |
+| **Tier 1 Light** (`50`m, `20`i, `50`BE, `100`ch) | Vanilla | 0.00 | 1.285 ms | 1.178 | 2.289 | 4.154 | 20.00 / 20.00 | `0` (`+0.00 MB`) | 0.03 MB | `CALM` (0 skips) | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **Tier 1 Light** | **TickRust Gov-OFF** | 0.00 | **0.952 ms** | 0.889 | 1.525 | 1.805 | 20.00 / 20.00 | **`+60` (`+0.70 MB`)** | 0.98 MB | `CALM` (0 skips) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 1 Light** | **TickRust Gov-BAL** | 0.00 | **5.533 ms** | 1.166 | 16.677 | 164.116 | 20.00 / 20.00 | **`+60` (`+0.70 MB`)** | 1.22 MB | `CALM` (0 skips) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 1 Light** | **TickRust Gov-AGG** | 0.00 | **1.568 ms** | 1.012 | 2.677 | 11.824 | 20.00 / 20.00 | **`+60` (`+0.70 MB`)** | 1.39 MB | `CALM` (0 skips) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 2 Mid Base** (`250`m, `200`i, `50`xp, `500`BE, `256`ch) | Vanilla | 0.00 | 1.854 ms | 1.772 | 2.480 | 2.683 | 20.00 / 20.00 | `0` (`+0.00 MB`) | 0.09 MB | `CALM` (0 skips) | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **Tier 2 Mid Base** | **TickRust Gov-OFF** | 0.00 | **2.068 ms** | 1.962 | 2.756 | 4.916 | 20.00 / 20.00 | **`+250` (`+2.93 MB`)** | 2.45 MB | `CALM` (0 skips) — **1.12× slower** | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 2 Mid Base** | **TickRust Gov-BAL** | 0.00 | **2.096 ms** | 2.033 | 2.492 | 3.795 | 20.00 / 20.00 | **`+250` (`+2.93 MB`)** | 2.81 MB | `CALM` (0 skips) — **1.13× slower** | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 2 Mid Base** | **TickRust Gov-AGG** | 0.00 | **4.112 ms** | 2.673 | 6.926 | 41.063 | 20.00 / 20.00 | **`+250` (`+2.93 MB`)** | 3.22 MB | Transient spike: **3,225 mobs, 3,032 BEs, `520` Coolant/Piston skips!** | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 3 Heavy Ind.** (`2k`m, `1k`i, `200`xp, `2.5k`BE, `625`ch + 4C/4T) | Vanilla | 1.02 | 12.165 ms | 9.118 | 18.711 | 74.784 | 20.00 / 20.00 | GC (`1236->3`) | 0.32 MB | `CALM` (0 skips, 1 GC 15ms) | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **Tier 3 Heavy Ind.** | **TickRust Gov-OFF** | 0.98 | **11.685 ms** | 8.130 | 18.064 | 63.794 | 20.00 / 20.00 | **`+1600` (`+18.75 MB`)** | 7.16 MB | `CALM` (0 skips, `+9.38 MB/s` leak) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 3 Heavy Ind.** | **TickRust Gov-BAL** | 1.18 | **8.805 ms** | 6.910 | 18.724 | 31.863 | 20.00 / 20.00 | **`+1600` (`+18.75 MB`)** | 8.18 MB | `CALM` (0 skips, `+9.38 MB/s` leak) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 3 Heavy Ind.** | **TickRust Gov-AGG** | 1.38 | **7.516 ms** | 7.194 | 9.024 | 10.258 | 20.00 / 20.00 | **`+1600` (`+18.75 MB`)** | 9.10 MB | `CALM` (0 skips, `+9.38 MB/s` leak) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 4 Apocalypse 10k** (`6k`m, `2.5k`i, `1.5k`xp, `5k`BE, `1024`ch, `2`expl/t + 4C/4T) | Vanilla | 1.29 | 29.257 ms | 27.216 | 35.192 | 48.503 | 20.00 / 20.00 | GC (`6019->4`) | 0.64 MB | `CALM` (0 skips, 1 GC 14ms) | `PASS (STABLE)` | `PASS` (ref) | `PASS` |
+| **Tier 4 Apocalypse 10k** | **TickRust Gov-OFF** | 1.00 | **26.248 ms** | 21.886 | 52.486 | 64.599 | 20.00 / 19.05 | **`+3000` (`+35.16 MB`)** | 12.90 MB | `CALM` (0 skips, `+28.13 MB/s` leak) | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 4 Apocalypse 10k** | **TickRust Gov-BAL** | 1.20 | **18.023 ms** | 16.397 | 24.322 | 28.558 | 20.00 / 20.00 | **`+3000` (`+35.16 MB`)** | 14.26 MB | `ELEVATED (1/1,1/2)`: **147,910 mobs, 69,775 BEs, `14,660` Coolant/Piston skips!** | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+| **Tier 4 Apocalypse 10k** | **TickRust Gov-AGG** | 1.40 | **17.415 ms** | 16.718 | 20.998 | 21.749 | 20.00 / 20.00 | **`+3000` (`+35.16 MB`)** | 14.77 MB | Transient heavy throttle: **109,282 mobs, 49,709 BEs, `10,428` Coolant/Piston skips!** | **`FAIL (DIRECT_LEAK_OVERFLOW)`** | **`FAIL`** | **`FAIL (LEAK + GAMEPLAY)`** |
+
+---
+
+### 9.3 Sổ cái Kiểm chứng Parity Động (23 Probes: `21 FAIL / 2 PASS`) & Chẩn đoán / ASM Tĩnh (5 Mục)
+
+#### 9.3.1 23 Phép đo Runtime Parity Động
+
+| ID | Phép đo Runtime Parity Động | Chuẩn Vanilla MC 1.21.1 | Kết quả Thực nghiệm TickRust `v2.0.0` | Mã Lỗi `TR-AUD-*` | Kết quả |
+| :-: | :--- | :--- | :--- | :---: | :---: |
+| **1.1** | `CoreAStarEngine` `OUT_BUF` DirectByteBuffer pinning | 0 unpinned off-heap alloc/lần | `pinnedCap=0`; 200 lần -> **`+201` DirectByteBuffers (`+2.35 MB`)** | `TR-AUD-018` | **`FAIL`** |
+| **1.3** | Tránh mép dung nham (`DANGER_FIRE` malus = `8.0`) | 11 nodes, **`adjLava=0`** | 11 nodes, **`adjLava=9`** (đi sát mép dung nham) | `TR-AUD-031` | **`FAIL`** |
+| **1.4** | Kênh nước kín rộng 5 block (`canFloat=true`) | 10 nodes, **`airOverWater=0`** (bơi ở `y=63`) | 10 nodes, **`airOverWater=5`**, toàn bộ `WALKABLE` (**đi trên không khí `y=64`**) | `TR-AUD-100` | **`FAIL`** |
+| **1.5** | Mob máu yếu `maxFallDistance=1` trước vực 3 block | **`canReach=false`** | **`canReach=true`** (nhảy vực chết 3 block) | `TR-AUD-031` | **`FAIL`** |
+| **2.1** | Callback `Warden` / `IronGolem` `doPush(other)` | `doPush=(1, 1)` | `handled=(true, true)`, **`doPush=(0, 0)`** | `TR-AUD-005` | **`FAIL`** |
+| **2.2** | Biên độ vận tốc đẩy giữa 2 thực thể | `dx = -0.054772` | `dx = -0.027386` (**đúng `0.500×`!**) | `TR-AUD-005` | **`FAIL`** |
+| **2.3** | `Team.CollisionRule.NEVER` (30 cừu × 20 tick) | **`cramHurts = 0`** | **`cramHurts = 159`** (giết mob được bảo vệ team) | `TR-AUD-005` | **`FAIL`** |
+| **2.4** | `maxEntityCramming = 24` off-by-one (24 bò × 20 tick) | **`hurts = 0`** | **`hurts = 130`** (giết trang trại 24 con hợp lệ) | `TR-AUD-005` | **`FAIL`** |
+| **2.5** | Phương tiện + hành khách (`Horse`+`Skeleton`) đẩy bystander | `bystanderDx = -0.054772` | **`bystanderDx = 0.000000`** | `TR-AUD-005` | **`FAIL`** |
+| **2.6** | Gộp `ItemEntity` (`64×1` kim cương + 2 item có tên) | `aliveStacks=1`, `total=64`, `namedSep=true` | **`aliveStacks=63`**, `total=64`, `namedSep=true`, `handledSkipped=1` | `TR-AUD-033` | **`FAIL`** |
+| **2.7** | Gộp `ExperienceOrb` (`80` orb cùng giá trị mod-40) | `aliveOrbs=1`, `totalCount=80` | `aliveOrbs=1`, `totalCount=80` | — | **`PASS`** |
+| **3.1** | Hiển thị thực thể khi nạp chunk | `ghostTicks = 0/19` | **`ghostTicks = 19/19`** (tàng hình 19 tick) | `TR-AUD-004` | **`FAIL`** |
+| **3.2** | Hiển thị thực thể khi đổi view-distance | `desyncTicks = 0/19` | **`desyncTicks = 19/19`** | `TR-AUD-004` | **`FAIL`** |
+| **3.3** | Hiển thị thực thể khi bật Spectator / `broadcastToPlayer` | `desyncTicks = 0/19` | **`desyncTicks = 19/19`** | `TR-AUD-004` | **`FAIL`** |
+| **3.4** | Người chơi teleport giữa tick (`P0-01` stale pre-tick hash) | `VanillaSeen = false` | `preHash == postHash = true`, **`MixinSeen = true`** | `TR-AUD-004` | **`FAIL`** |
+| **3.5** | `ServerEntityCoalesceMixin` (`ewma >= 32 ms`, `> 48` block) | Gửi đủ gói dừng & di chuyển | Projectile OK (`false`), nhưng **`FarMob(0.98b/s)=true`** & **`FarMobStop(v=0)=true`** | `TR-AUD-037` | **`FAIL`** |
+| **4.1** | Tập block bị phá ở 1 vụ nổ R=4 base-calculator đơn lẻ | `all=728`, **`nonAir=84`** | **`TickRust=84`**, **`nonAirSymDiff=0`** | — | **`PASS`** |
+| **4.2** | Nổ tái nhập cùng luồng (`R=8` ngoài + `R=4` lồng trong) | `expectedOuter = 304` blocks | **`reentrantOuter = 0`**, **`corruptedDiff = 304` (xóa sạch 100%)** | `TR-AUD-003` | **`FAIL`** |
+| **4.3** | `shouldBlockExplode()` & `EntityBasedExplosionDamageCalculator` | Gọi `shouldBlockExplode`; phủ TNT/Creeper/Wither | `EntityCalc accepted = false` (**0% phủ TNT/Creeper/Wither**); `shouldBlockExplode = false` | `TR-AUD-006` | **`FAIL`** |
+| **4.4** | Cưỡng ép đọc chunk chưa nạp (`R=8` trong hộp Obsidian kín) | **`unloadedChunkHits = 0`** | **`unloadedChunkHits = 15,312`** | `TR-AUD-006` | **`FAIL`** |
+| **5.1** | Governor Tier-0 Safety Allowlist (`EMERGENCY 1/4`) | 0 skips | `RBMK=true`, nhưng **`HbmCoolantPump/MekFluidPipe/CreatePump/Piston=false (45/60)`**, **`TamedWolf=TIER_3 (45/60)`**, **`ElderGuardian=TIER_2 (45/60)`** | `TR-AUD-007` | **`FAIL`** |
+| **5.2** | Lưu bền phóng xạ HBM qua chunk unload & dừng server | Bảo toàn qua unload & stop | `radBefore=1500.0` -> **`afterChunkUnloadReload=0.0`** -> **`afterServerStopShutdown(freed=1)=0.0`** | `TR-AUD-008` | **`FAIL`** |
+| **5.3** | PipesNPhysics `Inf`/`NaN` escape tại `dt = 0.05` | Chặn hữu hạn & chặn đỉnh đồi | `normalDiff=0.0`, nhưng **Exploit A** (`h0=1.47e308`): **`flow0=Infinity`**, **`netInflow0=-Infinity`**; **Exploit B** (`crestH=100`, `NaN`): **`crestBlocked=false`**! | `TR-AUD-024` | **`FAIL`** |
+
+#### 9.3.2 5 Kiểm chứng Chẩn đoán, Độ phủ & ASM Bytecode Tĩnh (Tách riêng khỏi điểm 23 Parity Động)
+
+| ID | Loại | Quan sát Định lượng & Trích dẫn Chính xác | Mã Lỗi |
+| :-: | :--- | :--- | :---: |
+| **1.2** | Dynamic Coverage | Tỷ lệ nhận `FOLLOW_RANGE` (`N=2,000`): Hard Zombies/Husks `v1.0.1` (`<=32`) = **`1.8%`**, `v2.0.0` (`<=48` tại `CoreAStarEngine.java:62`) = **`65.4%`**; Villager/Blaze (`48 ± 11.5%`) `v2.0.0` = **`50.4%`**. | `TR-AUD-100` |
+| **1.6 / 1.7** | Dynamic Fallback | Hộp kẹt (`Vanilla nodes=3, canReach=false`) & Cửa/Hàng rào/Slab (`Zone D`) đều trả `null`, gây double-A\* fallback về Vanilla. | `TR-AUD-031` |
+| **3.6** | Dynamic Dead-Code | `CoreTrackerDiffEngine.computeVisibilityDeltas` khớp Java (`deltasRust=4 == deltasJava=4, bitsetEq=true`) nhưng có **0 caller production** trong `ChunkMapTrackerMixin` dù giữ 4 `ThreadLocal<PinnedDirectBuffer>`. | `TR-AUD-055`, `101` |
+| **4.5** | Dynamic Design Cap | `CoreExplosionDdaEngine.java:22,62,66,80` công bố `radius <= 16.0f`, nhưng `MAX_DIM=48` từ chối `R=13.0` (`false`) và `R=16.0` (`false`), cắt âm thầm ở `~12.11f` (`R=12.0` nhận `606` block). | `TR-AUD-091` |
+| **STATIC-BYTECODE-5.4** | **Static ASM Bytecode Check** | Kiểm định `org.objectweb.asm.ClassReader` trên `create-1.21.1-6.0.10.jar` (`ChuteBlockEntity.findEntities`) & `tickrust-2.0.0.jar` (`ChuteBlockEntityMixin.class`): `Create.findEntities` đọc `bottomPullDistance=true`; `ChuteBlockEntityMixin` đọc **`bottomPullDistance=false`**, kiểm tra **`canPickUpItems=true`** (`L26`) -> **`FAIL (STATIC BYTECODE VERIFIED)`**. | `TR-AUD-012` |
+
+---
+
+### 9.4 Thực nghiệm Tranh chấp Luồng Rayon trên CPU 4C/4T (i5-7300HQ + Client Render Load)
+
+*Đo trực tiếp trên `HBM Rad 512 active sections` kết hợp tải nền `ClientRenderLoadSim` (~1.25–1.55 core đồ họa trên 4C/4T, `TR-AUD-102`):*
+
+| Cấu hình `rustWorkerThreads` (`native/src/pool.rs`) | Tải Client Nền | Mean | P50 | P95 | **P99** | Nhận định trên 4C/4T |
+| :---: | :---: | ---: | ---: | ---: | ---: | :--- |
+| **`T = 1` (Mặc định trên 4C)** | `1.55` cores | **`2.310 ms`** | **`2.261 ms`** | **`2.619 ms`** | **`2.708 ms`** | **Tối ưu nhất trên mọi phân vị** (0 tranh chấp lịch trình OS với Server + Render + GC). |
+| **`T = 2`** | ~`1.25–1.55` cores | `2.687 ms` | — | `3.057 ms` | **`7.124 ms`** | **Xấu hơn `2.63×` ở P99** do tranh chấp luồng với Render/Main thread! |
+| **`T = 4`** | ~`1.25–1.55` cores | **`2.863 ms`** | `2.832 ms` | `3.024 ms` | `3.437 ms` | **Chậm hơn `1.24×` ở trung bình** (cả 4 luồng phần cứng đều bão hòa). |
+
+> **Khuyến nghị dứt khoát (`TR-AUD-102`):** Duy trì kẹp cứng mặc định `rustWorkerThreads = 1` trên mọi máy `<= 4` luồng phần cứng (đặc biệt chế độ Integrated Singleplayer trên i5-7300HQ), đồng thời cảnh báo rõ trong YACL và `README.md:128-130`.

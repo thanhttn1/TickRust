@@ -29,7 +29,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -46,6 +45,7 @@ final class CoreV2EngineParityTest {
         RuntimeFlags.resetToDefaults();
         assertEquals(NativeStatus.ACTIVE, NativeBridgeLoader.init());
         assertTrue(NativeBridgeLoader.isNativeActive());
+        assertEquals(2, TickRustNative.nativeAbiVersion());
     }
 
     @AfterEach
@@ -74,33 +74,32 @@ final class CoreV2EngineParityTest {
     }
 
     private static int uploadFfSection(long handle, int cx, int sy, int cz, int fluidId, int epoch, byte[] data) {
-        try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(4096)) {
+        try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(4096);
+             DirectBufferPool.Lease evictLease = DirectBufferPool.acquire(16)) {
             ByteBuffer buf = lease.buffer();
             buf.clear();
             buf.put(data, 0, 4096);
             buf.flip();
-            return TickRustNative.nativeCompatFFUploadSection(handle, cx, sy, cz, fluidId, epoch, buf);
+            return TickRustNative.nativeCompatFFUploadSection(handle, cx, sy, cz, fluidId, epoch, buf, evictLease.buffer());
         }
     }
 
-    private static void setNibble(byte[] nibbles2048, int lx, int ly, int lz, int code) {
-        int idx = ((ly & 15) << 8) | ((lz & 15) << 4) | (lx & 15);
-        int bIdx = idx >>> 1;
-        int c = code & 0x0F;
-        if ((idx & 1) == 0) {
-            nibbles2048[bIdx] = (byte) ((nibbles2048[bIdx] & 0xF0) | c);
-        } else {
-            nibbles2048[bIdx] = (byte) ((nibbles2048[bIdx] & 0x0F) | (c << 4));
-        }
+    private static void setBit(long[] plane, int lx, int ly, int lz) {
+        int word = (ly << 2) | (lz >> 2);
+        long bit = 1L << (((lz & 3) << 4) | lx);
+        plane[word] |= bit;
     }
 
-    private static int uploadVoxelSection(long handle, int cx, int sy, int cz, byte[] nibbles2048) {
+    private static long uploadBitSection(long handle, int cx, int sy, int cz, long[] solid, long[] complex, long[] fluid, long[] rtick) {
         try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(2048)) {
             ByteBuffer buf = lease.buffer();
-            buf.clear();
-            buf.put(nibbles2048, 0, 2048);
-            buf.flip();
-            return TickRustNative.nativeCoreVoxelUploadSection(handle, cx, sy, cz, buf);
+            for (int i = 0; i < 64; i++) {
+                buf.putLong(i * 8, solid[i]);
+                buf.putLong(512 + i * 8, complex[i]);
+                buf.putLong(1024 + i * 8, fluid[i]);
+                buf.putLong(1536 + i * 8, rtick[i]);
+            }
+            return TickRustNative.nativeCoreBitVoxelUploadSection(handle, cx, sy, cz, 0, buf);
         }
     }
 
@@ -200,18 +199,11 @@ final class CoreV2EngineParityTest {
         assertFalse(TickRustNative.isPackedNeedSection(negFallback));
         assertEquals(TickRustNative.STATUS_FALLBACK_JAVA, TickRustNative.decodePackedStatus(negFallback));
 
-        CoreBlockEntityClusterEngine.recordTiming("v2:test_bucket", 50_000L);
-        CoreBlockEntityClusterEngine.topReportLines(3);
-        assertTrue(TickRustNative.nativeActiveHandles() >= 2);
-
         RuntimeFlags.setNativeEnabled(false);
         assertFalse(NativeBridgeLoader.isNativeActive());
         assertTrue(NativeBridgeLoader.isLibraryLoaded());
         assertEquals(NativeStatus.FALLBACK_DISABLED_BY_CONFIG, NativeBridgeLoader.status());
 
-        CoreBlockEntityClusterEngine.shutdownTelemetry();
-        CoreVoxelGridBridge.releaseAllNativeHandles();
-        FFRustWorldBridge.clearAll();
         int freed = TickRustNative.shutdownAllSafe();
         assertTrue(freed >= 1);
         assertEquals(0, TickRustNative.nativeActiveHandles());
@@ -222,182 +214,136 @@ final class CoreV2EngineParityTest {
     }
 
     @Test
-    void coreVoxelGridUploadPatchEvictRaycastLosAndAStarParity() {
-        long h = TickRustNative.nativeCoreVoxelCreateWorld();
+    void coreBitVoxelUploadPatchEvictChunkAndBitAStarParity() {
+        long h = TickRustNative.nativeCoreBitVoxelCreateWorld();
         assertTrue(h > 0L);
         assertEquals(1, TickRustNative.nativeActiveHandles());
 
-        byte[] sec0 = new byte[2048];
+        long[] zeros = new long[64];
+        long[] allSolid = new long[64];
+        Arrays.fill(allSolid, -1L);
+
+        long[] obstacleSolid = new long[64];
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
-                setNibble(sec0, x, 3, z, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
-            }
-        }
-        setNibble(sec0, 0, 15, 0, CoreVoxelGridBridge.VOXEL_LEAVES);
-        setNibble(sec0, 1, 15, 0, CoreVoxelGridBridge.VOXEL_SLOPE);
-        setNibble(sec0, 2, 15, 0, CoreVoxelGridBridge.VOXEL_NON_FULL_FALLBACK);
-
-        int flags = uploadVoxelSection(h, 0, 0, 0, sec0);
-        assertEquals(
-                CoreVoxelGridBridge.FLAG_HAS_LEAVES
-                        | CoreVoxelGridBridge.FLAG_HAS_SLOPE
-                        | CoreVoxelGridBridge.FLAG_HAS_FALLBACK,
-                flags
-        );
-
-        long samePoint = TickRustNative.nativeCoreVoxelRaycastLos(h, 2.5, 4.5, 4.5, 2.5, 4.5, 4.5);
-        assertFalse(TickRustNative.isPackedNeedSection(samePoint));
-        assertEquals(1, TickRustNative.decodePackedStatus(samePoint));
-
-        long clear = TickRustNative.nativeCoreVoxelRaycastLos(h, 1.3, 4.5, 4.5, 13.0, 4.5, 4.5);
-        assertFalse(TickRustNative.isPackedNeedSection(clear));
-        assertEquals(1, TickRustNative.decodePackedStatus(clear));
-
-        try (DirectBufferPool.Lease patchL = DirectBufferPool.acquire(64)) {
-            ByteBuffer pb = patchL.buffer();
-            pb.putInt(0, 13);
-            pb.putInt(4, 4);
-            pb.putInt(8, 4);
-            pb.putInt(12, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
-            assertEquals(1, TickRustNative.nativeCoreVoxelPatchBatch(h, pb, 1));
-        }
-        long solidEndpoint = TickRustNative.nativeCoreVoxelRaycastLos(h, 1.3, 4.5, 4.5, 13.0, 4.5, 4.5);
-        assertFalse(TickRustNative.isPackedNeedSection(solidEndpoint));
-        assertEquals(0, TickRustNative.decodePackedStatus(solidEndpoint), "Solid endpoint at x=13 must block x0=1.3->x1=13.0");
-
-        try (DirectBufferPool.Lease patchL = DirectBufferPool.acquire(64)) {
-            ByteBuffer pb = patchL.buffer();
-            pb.putInt(0, 7);
-            pb.putInt(4, 4);
-            pb.putInt(8, 4);
-            pb.putInt(12, CoreVoxelGridBridge.VOXEL_NON_FULL_FALLBACK);
-            assertEquals(1, TickRustNative.nativeCoreVoxelPatchBatch(h, pb, 1));
-        }
-        long nonFull = TickRustNative.nativeCoreVoxelRaycastLos(h, 1.3, 4.5, 4.5, 13.0, 4.5, 4.5);
-        assertFalse(TickRustNative.isPackedNeedSection(nonFull));
-        assertEquals(TickRustNative.STATUS_FALLBACK_JAVA, TickRustNative.decodePackedStatus(nonFull));
-
-        try (DirectBufferPool.Lease patchL = DirectBufferPool.acquire(64)) {
-            ByteBuffer pb = patchL.buffer();
-            pb.putInt(0, 7);
-            pb.putInt(4, 4);
-            pb.putInt(8, 4);
-            pb.putInt(12, CoreVoxelGridBridge.VOXEL_OPEN);
-            pb.putInt(16, 13);
-            pb.putInt(20, 4);
-            pb.putInt(24, 4);
-            pb.putInt(28, CoreVoxelGridBridge.VOXEL_OPEN);
-            assertEquals(2, TickRustNative.nativeCoreVoxelPatchBatch(h, pb, 2));
-        }
-        long restoredClear = TickRustNative.nativeCoreVoxelRaycastLos(h, 1.3, 4.5, 4.5, 13.0, 4.5, 4.5);
-        assertEquals(1, TickRustNative.decodePackedStatus(restoredClear));
-
-        long missingNeg = TickRustNative.nativeCoreVoxelRaycastLos(h, -17.5, -2.5, -16.5, -18.5, -2.5, -16.5);
-        assertTrue(TickRustNative.isPackedNeedSection(missingNeg));
-        assertEquals(-2, TickRustNative.decodePackedSectionX(missingNeg));
-        assertEquals(-1, TickRustNative.decodePackedSectionY(missingNeg));
-        assertEquals(-2, TickRustNative.decodePackedSectionZ(missingNeg));
-
-        long missingNegBoundary = TickRustNative.nativeCoreVoxelRaycastLos(h, -17.5, -2.5, -15.5, -18.5, -2.5, -15.5);
-        assertTrue(TickRustNative.isPackedNeedSection(missingNegBoundary));
-        assertEquals(-2, TickRustNative.decodePackedSectionX(missingNegBoundary));
-        assertEquals(-1, TickRustNative.decodePackedSectionY(missingNegBoundary));
-        assertEquals(-1, TickRustNative.decodePackedSectionZ(missingNegBoundary));
-
-        byte[] obstacleSec = new byte[2048];
-        for (int z = 0; z < 16; z++) {
-            for (int x = 0; x < 16; x++) {
-                setNibble(obstacleSec, x, 3, z, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
+                setBit(obstacleSolid, x, 3, z);
             }
         }
         for (int z = 2; z <= 10; z++) {
-            setNibble(obstacleSec, 6, 4, z, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
-            setNibble(obstacleSec, 6, 5, z, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
+            setBit(obstacleSolid, 6, 4, z);
+            setBit(obstacleSolid, 6, 5, z);
         }
-        byte[] allSolid = new byte[2048];
-        Arrays.fill(allSolid, (byte) ((CoreVoxelGridBridge.VOXEL_FULL_SOLID << 4) | CoreVoxelGridBridge.VOXEL_FULL_SOLID));
         for (int cx = -1; cx <= 1; cx++) {
             for (int cz = -1; cz <= 1; cz++) {
-                if (cx == 0 && cz == 0) {
-                    continue;
-                }
-                assertEquals(0, uploadVoxelSection(h, cx, 0, cz, allSolid));
-                assertEquals(0, uploadVoxelSection(h, cx, -1, cz, allSolid));
-                assertEquals(0, uploadVoxelSection(h, cx, 1, cz, allSolid));
+                if (cx == 0 && cz == 0) continue;
+                assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, cx, 0, cz, allSolid, zeros, zeros, zeros)));
+                assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, cx, -1, cz, allSolid, zeros, zeros, zeros)));
+                assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, cx, 1, cz, allSolid, zeros, zeros, zeros)));
             }
         }
-        assertEquals(0, uploadVoxelSection(h, 0, 0, 0, obstacleSec));
-        assertEquals(0, uploadVoxelSection(h, 0, -1, 0, new byte[2048]));
-        assertEquals(0, uploadVoxelSection(h, 0, 1, 0, new byte[2048]));
+        assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, 0, 0, 0, obstacleSolid, zeros, zeros, zeros)));
+        assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, 0, -1, 0, zeros, zeros, zeros, zeros)));
+        assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, 0, 1, 0, zeros, zeros, zeros, zeros)));
 
-        try (DirectBufferPool.Lease outL = DirectBufferPool.acquire(4096)) {
+        try (DirectBufferPool.Lease tgtL = DirectBufferPool.acquire(12);
+             DirectBufferPool.Lease outL = DirectBufferPool.acquire(16_384)) {
+            ByteBuffer tgt = tgtL.buffer();
             ByteBuffer out = outL.buffer();
+            tgt.putInt(0, 10);
+            tgt.putInt(4, 4);
+            tgt.putInt(8, 5);
             int walkFlags = MOB_CAN_OPEN_DOORS | MOB_CAN_FLOAT | MOB_TALL_2;
-            long res = TickRustNative.nativeCoreVoxelSolveAStar(
-                    h, 2, 4, 5, 10, 4, 5, 1024, 32, walkFlags, out, out.capacity()
+            long res = TickRustNative.nativeCoreBitAStarSolve(
+                    h, 2, 4, 5, tgt, 1, 1024, 32, 0, 3, walkFlags, out, out.capacity()
             );
             assertFalse(TickRustNative.isPackedNeedSection(res));
-            int count = TickRustNative.decodePackedStatus(res);
+            int status = TickRustNative.decodePackedStatus(res);
+            assertTrue(status > 0);
+            assertNotEquals(0, status & 0x4000_0000);
+            int count = status & 0xFFFF;
             assertTrue(count >= 9, "Detour path must have >=9 nodes, got " + count);
             assertEquals(2, out.getInt(0));
             assertEquals(4, out.getInt(4));
             assertEquals(5, out.getInt(8));
-            int lastOff = (count - 1) * 12;
+            int lastOff = (count - 1) * 16;
             assertEquals(10, out.getInt(lastOff));
             assertEquals(4, out.getInt(lastOff + 4));
             assertEquals(5, out.getInt(lastOff + 8));
             for (int i = 0; i < count; i++) {
-                int nx = out.getInt(i * 12);
-                int ny = out.getInt(i * 12 + 4);
-                int nz = out.getInt(i * 12 + 8);
-                assertFalse(nx == 6 && ny == 4 && nz >= 2 && nz <= 10, "A* path walked through wall at " + nx + "," + ny + "," + nz);
+                int nx = out.getInt(i * 16);
+                int ny = out.getInt(i * 16 + 4);
+                int nz = out.getInt(i * 16 + 8);
+                assertFalse(nx == 6 && ny == 4 && nz >= 2 && nz <= 10, "A* walked through wall at " + nx + "," + ny + "," + nz);
             }
 
+            // Patch a hole at (6,4,5) and (6,5,5) via nativeCoreBitVoxelPatchBatch -> path must now go straight through!
+            try (DirectBufferPool.Lease patchL = DirectBufferPool.acquire(64)) {
+                ByteBuffer pb = patchL.buffer();
+                pb.putInt(0, 6);
+                pb.putInt(4, 4);
+                pb.putInt(8, 5);
+                pb.putInt(12, 0);
+                pb.putInt(16, 6);
+                pb.putInt(20, 5);
+                pb.putInt(24, 5);
+                pb.putInt(28, 0);
+                assertEquals(2, TickRustNative.nativeCoreBitVoxelPatchBatch(h, pb, 2));
+            }
+            long straightRes = TickRustNative.nativeCoreBitAStarSolve(
+                    h, 2, 4, 5, tgt, 1, 1024, 32, 0, 3, walkFlags, out, out.capacity()
+            );
+            int straightCount = TickRustNative.decodePackedStatus(straightRes) & 0xFFFF;
+            assertEquals(9, straightCount, "Straight doorway path from x=2 to x=10 must be 9 nodes");
+
+            // i32::MIN/MAX safety: 0 panics
             long panicsBefore = TickRustNative.nativePanicCount();
-            long minSafe = TickRustNative.nativeCoreVoxelSolveAStar(
-                    h, 2, 4, 5, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, 256, 32, walkFlags, out, out.capacity()
+            tgt.putInt(0, Integer.MIN_VALUE);
+            tgt.putInt(4, Integer.MIN_VALUE);
+            tgt.putInt(8, Integer.MAX_VALUE);
+            long minSafe = TickRustNative.nativeCoreBitAStarSolve(
+                    h, 2, 4, 5, tgt, 1, 256, 32, 0, 3, walkFlags, out, out.capacity()
             );
             assertFalse(TickRustNative.isPackedNeedSection(minSafe));
             assertEquals(-1, TickRustNative.decodePackedStatus(minSafe));
-            assertEquals(panicsBefore, TickRustNative.nativePanicCount(), "i32::MIN target must never trigger panic");
+            assertEquals(panicsBefore, TickRustNative.nativePanicCount(), "i32::MIN target must never panic");
 
-            byte[] chasmSec = new byte[2048];
+            // Chasm: walk & swim must NOT cross open air; fly MUST cross
+            long[] chasmSolid = new long[64];
             for (int z = 0; z < 16; z++) {
-                for (int x = 0; x <= 4; x++) {
-                    setNibble(chasmSec, x, 3, z, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
-                }
-                for (int x = 9; x < 16; x++) {
-                    setNibble(chasmSec, x, 3, z, CoreVoxelGridBridge.VOXEL_FULL_SOLID);
-                }
+                for (int x = 0; x <= 4; x++) setBit(chasmSolid, x, 3, z);
+                for (int x = 9; x < 16; x++) setBit(chasmSolid, x, 3, z);
             }
-            assertEquals(0, uploadVoxelSection(h, 0, 0, 0, chasmSec));
+            assertEquals(0, TickRustNative.decodePackedStatus(uploadBitSection(h, 0, 0, 0, chasmSolid, zeros, zeros, zeros)));
+            tgt.putInt(0, 12);
+            tgt.putInt(4, 4);
+            tgt.putInt(8, 8);
 
-            long walkChasm = TickRustNative.nativeCoreVoxelSolveAStar(
-                    h, 2, 4, 8, 12, 4, 8, 1024, 32, walkFlags, out, out.capacity()
+            long walkChasm = TickRustNative.nativeCoreBitAStarSolve(
+                    h, 2, 4, 8, tgt, 1, 1024, 32, 0, 3, walkFlags, out, out.capacity()
             );
             assertFalse(TickRustNative.isPackedNeedSection(walkChasm));
-            assertEquals(-1, TickRustNative.decodePackedStatus(walkChasm), "WalkNodeEvaluator must NOT fly across open air chasm");
+            int walkStatus = TickRustNative.decodePackedStatus(walkChasm);
+            assertEquals(0, walkStatus > 0 ? (walkStatus & 0x4000_0000) : 0, "WalkNodeEvaluator must NOT cross open air chasm");
 
-            long swimAirChasm = TickRustNative.nativeCoreVoxelSolveAStar(
-                    h, 2, 4, 8, 12, 4, 8, 1024, 32, walkFlags | MOB_CAN_SWIM, out, out.capacity()
+            long swimChasm = TickRustNative.nativeCoreBitAStarSolve(
+                    h, 2, 4, 8, tgt, 1, 1024, 32, 0, 3, walkFlags | MOB_CAN_SWIM, out, out.capacity()
             );
-            assertFalse(TickRustNative.isPackedNeedSection(swimAirChasm));
-            assertEquals(-1, TickRustNative.decodePackedStatus(swimAirChasm), "MOB_CAN_SWIM must NOT fly through open air");
+            int swimStatus = TickRustNative.decodePackedStatus(swimChasm);
+            assertEquals(0, swimStatus > 0 ? (swimStatus & 0x4000_0000) : 0, "MOB_CAN_SWIM must NOT fly through open air");
 
-            long flyChasm = TickRustNative.nativeCoreVoxelSolveAStar(
-                    h, 2, 4, 8, 12, 4, 8, 1024, 32, MOB_CAN_FLY | MOB_TALL_2, out, out.capacity()
+            long flyChasm = TickRustNative.nativeCoreBitAStarSolve(
+                    h, 2, 4, 8, tgt, 1, 1024, 32, 0, 3, MOB_CAN_FLY | MOB_TALL_2, out, out.capacity()
             );
-            assertFalse(TickRustNative.isPackedNeedSection(flyChasm));
-            assertTrue(TickRustNative.decodePackedStatus(flyChasm) > 0, "MOB_CAN_FLY must cross open air chasm");
+            int flyStatus = TickRustNative.decodePackedStatus(flyChasm);
+            assertTrue(flyStatus > 0 && (flyStatus & 0x4000_0000) != 0, "MOB_CAN_FLY must cross open air chasm");
         }
 
-        assertEquals(1, TickRustNative.nativeCoreVoxelEvictSection(h, 0, 0, 0));
-        assertEquals(0, TickRustNative.nativeCoreVoxelEvictSection(h, 0, 0, 0));
-        long afterEvict = TickRustNative.nativeCoreVoxelRaycastLos(h, 1.5, 4.5, 4.5, 5.5, 4.5, 4.5);
-        assertTrue(TickRustNative.isPackedNeedSection(afterEvict));
-        assertEquals(0, TickRustNative.decodePackedSectionX(afterEvict));
-        assertEquals(0, TickRustNative.decodePackedSectionY(afterEvict));
-        assertEquals(0, TickRustNative.decodePackedSectionZ(afterEvict));
+        // Section & chunk eviction
+        assertEquals(1, TickRustNative.nativeCoreBitVoxelEvictSection(h, 0, 0, 0));
+        assertEquals(0, TickRustNative.nativeCoreBitVoxelEvictSection(h, 0, 0, 0));
+        int evictedChunk = TickRustNative.nativeCoreBitVoxelEvictChunk(h, 1, 0);
+        assertEquals(3, evictedChunk, "Evicting chunk (1,0) must evict all 3 resident sections (-1, 0, 1)");
+        assertEquals(0, TickRustNative.nativeCoreBitVoxelEvictChunk(h, 1, 0));
 
         assertEquals(0, TickRustNative.nativeArenaFree(h));
         assertEquals(0, TickRustNative.nativeActiveHandles());
@@ -405,108 +351,58 @@ final class CoreV2EngineParityTest {
     }
 
     @Test
-    void coreSpatialPushAndMergeExactPairsBoundaryAndTwoConsecutiveGrows() {
+    void pureJavaSpatialPushAndMergeExactPairsAndBoundary() {
         double[] xs = {10.0, 10.4, 10.2, 10.1, 10.1, 15.0};
         double[] ys = {64.0, 64.1, 63.9, 64.0, 65.0, 64.0};
         double[] zs = {-5.0, -4.7, -5.2, -5.0, -5.0, -5.0};
         long[] keys = {101L, 101L, 101L, 202L, 101L, 101L};
 
-        int[] javaPairs = new int[32];
-        int javaCount = CoreEntitySpatialEngine.solveMergeJava(xs.length, xs, ys, zs, keys, 0.5, 0.25, javaPairs);
-        assertEquals(2, javaCount);
+        int[] pairs = new int[32];
+        int count = CoreEntitySpatialEngine.solveMergeJava(xs.length, xs, ys, zs, keys, 0.5, 0.25, pairs);
+        assertEquals(2, count);
+        assertEquals(0, pairs[0]);
+        assertEquals(1, pairs[1]);
+        assertEquals(0, pairs[2]);
+        assertEquals(2, pairs[3]);
 
-        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(xs.length * 32);
-             DirectBufferPool.Lease outL = DirectBufferPool.acquire(16 * 8)) {
-            ByteBuffer in = inL.buffer();
-            ByteBuffer out = outL.buffer();
-            for (int i = 0; i < xs.length; i++) {
-                int off = i * 32;
-                in.putDouble(off, xs[i]);
-                in.putDouble(off + 8, ys[i]);
-                in.putDouble(off + 16, zs[i]);
-                in.putLong(off + 24, keys[i]);
-            }
-            int rustCount = TickRustNative.nativeCoreEntitySpatialMerge(in, xs.length, 0.5, 0.25, out, 16);
-            assertEquals(javaCount, rustCount);
-            boolean[] seenSrc = new boolean[xs.length];
-            for (int k = 0; k < rustCount; k++) {
-                int dst = out.getInt(k * 8);
-                int src = out.getInt(k * 8 + 4);
-                assertEquals(0, dst);
-                assertTrue(dst < src);
-                assertTrue(src == 1 || src == 2);
-                assertFalse(seenSrc[src]);
-                seenSrc[src] = true;
-            }
-            assertTrue(seenSrc[1] && seenSrc[2]);
-        }
-
+        // Exact ULP boundary test at radius=2.5
         double x0 = Double.longBitsToDouble(Double.doubleToLongBits(5.0) - 1L);
         double x1 = x0 + 2.5;
-        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(2 * 32);
-             DirectBufferPool.Lease outL = DirectBufferPool.acquire(4 * 8)) {
-            ByteBuffer in = inL.buffer();
-            ByteBuffer out = outL.buffer();
-            in.putDouble(0, x0);
-            in.putDouble(8, 64.0);
-            in.putDouble(16, 0.0);
-            in.putLong(24, 7L);
-            in.putDouble(32, x1);
-            in.putDouble(40, 64.0);
-            in.putDouble(48, 0.0);
-            in.putLong(56, 7L);
-            int boundaryPairs = TickRustNative.nativeCoreEntitySpatialMerge(in, 2, 2.5, 0.5, out, 4);
-            assertEquals(1, boundaryPairs, "ULP boundary pair at exact radius=2.5 must merge");
-            assertEquals(0, out.getInt(0));
-            assertEquals(1, out.getInt(4));
-        }
+        int[] bPairs = new int[8];
+        int bCount = CoreEntitySpatialEngine.solveMergeJava(
+                2, new double[]{x0, x1}, new double[]{64.0, 64.0}, new double[]{0.0, 0.0},
+                new long[]{7L, 7L}, 2.5, 0.5, bPairs
+        );
+        assertEquals(1, bCount, "Exact boundary pair at radius=2.5 must merge");
+        assertEquals(0, bPairs[0]);
+        assertEquals(1, bPairs[1]);
 
         for (int n : new int[]{1_200, 2_500}) {
-            try (DirectBufferPool.Lease pushInL = DirectBufferPool.acquire(n * CoreEntitySpatialEngine.ENTITY_RECORD_BYTES);
-                 DirectBufferPool.Lease pushOutL = DirectBufferPool.acquire(n * CoreEntitySpatialEngine.PUSH_RESULT_BYTES);
-                 DirectBufferPool.Lease mergeInL = DirectBufferPool.acquire(n * CoreEntitySpatialEngine.MERGE_RECORD_BYTES);
-                 DirectBufferPool.Lease mergeOutL = DirectBufferPool.acquire(n * CoreEntitySpatialEngine.MERGE_PAIR_BYTES)) {
-                ByteBuffer pIn = pushInL.buffer();
-                ByteBuffer pOut = pushOutL.buffer();
-                ByteBuffer mIn = mergeInL.buffer();
-                ByteBuffer mOut = mergeOutL.buffer();
-                for (int i = 0; i < n; i++) {
-                    int pOff = i * CoreEntitySpatialEngine.ENTITY_RECORD_BYTES;
-                    double baseX = (i / 2) * 4.0 + (i % 2) * 0.25;
-                    pIn.putDouble(pOff, baseX);
-                    pIn.putDouble(pOff + 8, 64.0);
-                    pIn.putDouble(pOff + 16, 0.0);
-                    pIn.putDouble(pOff + 24, baseX + 0.6);
-                    pIn.putDouble(pOff + 32, 65.8);
-                    pIn.putDouble(pOff + 40, 0.6);
-                    pIn.putInt(pOff + 48, CoreEntitySpatialEngine.FLAG_PUSHABLE | CoreEntitySpatialEngine.FLAG_LIVING);
-                    pIn.putInt(pOff + 52, 0);
-
-                    int mOff = i * CoreEntitySpatialEngine.MERGE_RECORD_BYTES;
-                    mIn.putDouble(mOff, baseX);
-                    mIn.putDouble(mOff + 8, 64.0);
-                    mIn.putDouble(mOff + 16, 0.0);
-                    mIn.putLong(mOff + 24, 42L);
-                }
-
-                assertEquals(n, TickRustNative.nativeCoreEntitySpatialPush(n, pIn, pOut));
-                for (int i = 0; i < n; i++) {
-                    assertEquals(1, pOut.getInt(i * CoreEntitySpatialEngine.PUSH_RESULT_BYTES + 16),
-                            "Stale-gen corruption on push grow n=" + n + " idx=" + i);
-                }
-
-                int pairs = TickRustNative.nativeCoreEntitySpatialMerge(mIn, n, 0.5, 0.5, mOut, n);
-                assertEquals(n / 2, pairs, "Stale-gen corruption on merge grow n=" + n);
-
-                int capped = TickRustNative.nativeCoreEntitySpatialMerge(mIn, n, 0.5, 0.5, mOut, 16);
-                assertEquals(16, capped);
+            double[] minX = new double[n], minY = new double[n], minZ = new double[n];
+            double[] maxX = new double[n], maxY = new double[n], maxZ = new double[n];
+            int[] flags = new int[n];
+            double[] dx = new double[n], dz = new double[n];
+            int[] cram = new int[n];
+            for (int i = 0; i < n; i++) {
+                double baseX = (i / 2) * 4.0 + (i % 2) * 0.25;
+                minX[i] = baseX;
+                minY[i] = 64.0;
+                minZ[i] = 0.0;
+                maxX[i] = baseX + 0.6;
+                maxY[i] = 65.8;
+                maxZ[i] = 0.6;
+                flags[i] = CoreEntitySpatialEngine.FLAG_PUSHABLE | CoreEntitySpatialEngine.FLAG_LIVING;
+            }
+            CoreEntitySpatialEngine.solvePushJava(n, minX, minY, minZ, maxX, maxY, maxZ, flags, dx, dz, cram);
+            for (int i = 0; i < n; i++) {
+                assertEquals(1, cram[i], "Each pair must cram exactly 1 neighbor at n=" + n + " idx=" + i);
             }
         }
         assertEquals(0, TickRustNative.nativeActiveHandles());
     }
 
     @Test
-    void adaptiveMsptGovernorDefaultsBitExactRustJavaParityAndTier0Allowlist() {
+    void adaptiveMsptGovernorPureJavaStateMachineHysteresisSpikeClampAndTier0Allowlist() {
         assertFalse(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.defaultEnabled());
         assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR));
         assertFalse(RuntimeFlags.isGovernorEnabled());
@@ -519,7 +415,7 @@ final class CoreV2EngineParityTest {
         assertEquals(1, initial.tier3Stride());
 
         CoreMsptGovernor.reset();
-        CoreMsptGovernor.JavaGovernorState javaGov = CoreMsptGovernor.createJavaStateForTest();
+        CoreMsptGovernor.JavaGovernorState gov = CoreMsptGovernor.createJavaStateForTest();
         double target = GovernorProfile.BALANCED.targetMspt();
         double t2 = GovernorProfile.BALANCED.tier2StartMs();
         double t3 = GovernorProfile.BALANCED.tier3StartMs();
@@ -528,57 +424,45 @@ final class CoreV2EngineParityTest {
 
         long last = 0L;
         for (int i = 0; i < 64; i++) {
-            long r = TickRustNative.nativeCoreGovernorRecordTick(20_000_000L, target, t2, t3, cap, maxS);
-            long j = javaGov.recordTick(20_000_000L, target, t2, t3, cap, maxS);
-            assertEquals(j, r, "CALM bit-exact mismatch at tick " + i);
-            last = r;
+            last = gov.recordTick(20_000_000L, target, t2, t3, cap, maxS);
         }
         assertEquals(CoreMsptGovernor.PRESSURE_CALM, CoreMsptGovernor.unpackPressure(last));
         assertEquals(1, CoreMsptGovernor.unpackTier2Stride(last));
         assertEquals(1, CoreMsptGovernor.unpackTier3Stride(last));
 
-        long spikeR = TickRustNative.nativeCoreGovernorRecordTick(55_000_000L, target, t2, t3, cap, maxS);
-        long spikeJ = javaGov.recordTick(55_000_000L, target, t2, t3, cap, maxS);
-        assertEquals(spikeJ, spikeR);
-        assertEquals(CoreMsptGovernor.PRESSURE_CALM, CoreMsptGovernor.unpackPressure(spikeR), "Single spike must not trip governor");
+        // 30-second GC freeze spike must be clamped to 250ms so EWMA stays <= 55ms and does not poison state for minutes!
+        long gcSpike = gov.recordTick(30_000_000_000L, target, t2, t3, cap, maxS);
+        double ewmaAfterSpike = CoreMsptGovernor.unpackEwmaUs(gcSpike) / 1000.0;
+        assertEquals(20.0 * 0.85 + 250.0 * 0.15, ewmaAfterSpike, 0.05, "EWMA must clamp single spike to 250ms");
 
+        gov.reset();
         for (int i = 0; i < 64; i++) {
-            long r = TickRustNative.nativeCoreGovernorRecordTick(41_000_000L, target, t2, t3, cap, maxS);
-            long j = javaGov.recordTick(41_000_000L, target, t2, t3, cap, maxS);
-            assertEquals(j, r, "ELEVATED bit-exact mismatch at tick " + i);
-            last = r;
+            last = gov.recordTick(41_000_000L, target, t2, t3, cap, maxS);
         }
         assertEquals(CoreMsptGovernor.PRESSURE_ELEVATED, CoreMsptGovernor.unpackPressure(last));
         assertTrue(CoreMsptGovernor.unpackTier2Stride(last) >= 2);
         assertEquals(1, CoreMsptGovernor.unpackTier3Stride(last));
 
         for (int i = 0; i < 64; i++) {
-            long r = TickRustNative.nativeCoreGovernorRecordTick(47_000_000L, target, t2, t3, cap, maxS);
-            long j = javaGov.recordTick(47_000_000L, target, t2, t3, cap, maxS);
-            assertEquals(j, r, "THROTTLING bit-exact mismatch at tick " + i);
-            last = r;
+            last = gov.recordTick(47_000_000L, target, t2, t3, cap, maxS);
         }
         assertEquals(CoreMsptGovernor.PRESSURE_THROTTLING, CoreMsptGovernor.unpackPressure(last));
         assertTrue(CoreMsptGovernor.unpackTier2Stride(last) >= 2);
         assertTrue(CoreMsptGovernor.unpackTier3Stride(last) >= 2);
 
         for (int i = 0; i < 64; i++) {
-            long r = TickRustNative.nativeCoreGovernorRecordTick(52_000_000L, target, t2, t3, cap, maxS);
-            long j = javaGov.recordTick(52_000_000L, target, t2, t3, cap, maxS);
-            assertEquals(j, r, "EMERGENCY bit-exact mismatch at tick " + i);
-            last = r;
+            last = gov.recordTick(52_000_000L, target, t2, t3, cap, maxS);
         }
         assertEquals(CoreMsptGovernor.PRESSURE_EMERGENCY, CoreMsptGovernor.unpackPressure(last));
         assertEquals(maxS, CoreMsptGovernor.unpackTier2Stride(last));
         assertEquals(maxS, CoreMsptGovernor.unpackTier3Stride(last));
 
-        Random rng = new Random(0x607E_2000L);
-        for (int i = 0; i < 200; i++) {
-            long ns = (10L + rng.nextInt(55)) * 1_000_000L + rng.nextInt(1_000_000);
-            long r = TickRustNative.nativeCoreGovernorRecordTick(ns, target, t2, t3, cap, maxS);
-            long j = javaGov.recordTick(ns, target, t2, t3, cap, maxS);
-            assertEquals(j, r, "Random parity mismatch at tick " + i);
+        // Hysteresis check: dropping slightly below hardCap (48.0 -> 46.5ms, within 2.5ms band) stays EMERGENCY
+        for (int i = 0; i < 80; i++) {
+            last = gov.recordTick(46_500_000L, target, t2, t3, cap, maxS);
         }
+        assertEquals(CoreMsptGovernor.PRESSURE_EMERGENCY, CoreMsptGovernor.unpackPressure(last),
+                "2.5ms hysteresis must prevent oscillation at cap-1.5ms");
 
         String[][] tier0BlockEntities = {
                 {"com.hbm.tileentity.machine.rbmk.TileEntityRBMKFuel", "hbm:rbmk_rod"},
@@ -588,6 +472,11 @@ final class CoreV2EngineParityTest {
                 {"com.hbm.tileentity.machine.TileEntityHeatBoiler", "hbm:heat_boiler"},
                 {"com.hbm.tileentity.machine.fusion.TileEntityFusionCore", "hbm:fusion_core"},
                 {"com.hbm.tileentity.machine.dfc.TileEntityCore", "hbm:dfc_core"},
+                {"com.hbm.tileentity.network.TileEntityPipeBaseNT", "hbm:coolant_pipe"},
+                {"com.hbm.tileentity.machine.TileEntityPump", "hbm:electric_pump"},
+                {"com.hbm.tileentity.network.TileEntityPylon", "hbm:red_pylon"},
+                {"com.hbm.tileentity.machine.TileEntityMachineRadarNT", "hbm:machine_radar"},
+                {"com.hbm.tileentity.turret.TileEntityTurretChekhov", "hbm:turret_chekhov"},
                 {"com.ntmspace.tileentity.dyson.TileEntityDysonLauncher", "ntmspace:dyson_launcher"},
                 {"com.ntmspace.tileentity.rocket.TileEntityLaunchPadRocket", "ntmspace:rocket_pad"},
                 {"com.ntmspace.tileentity.station.TileEntityOrbitalStationLauncher", "ntmspace:station_launcher"},
@@ -601,6 +490,7 @@ final class CoreV2EngineParityTest {
                 {"com.nred.nuclearcraft.block_entity.fission.SolidFissionControllerEntity", "nuclearcraft:solid_fission_controller"},
                 {"com.nred.nuclearcraft.block_entity.hx.HeatExchangerControllerEntity", "nuclearcraft:heat_exchanger_controller"},
                 {"com.nred.nuclearcraft.block_entity.turbine.TurbineControllerEntity", "nuclearcraft:turbine_controller"},
+                {"igentuman.nc.block.fission.FissionControllerBE", "nuclearcraft:fission_reactor_controller"},
                 {"com.brandon3055.draconicevolution.blocks.reactor.tileentity.TileReactorCore", "draconicevolution:reactor_core"},
                 {"com.brandon3055.draconicevolution.blocks.tileentity.TileEnergyCore", "draconicevolution:energy_core"},
                 {"aztech.modern_industrialization.machines.blockentities.multiblocks.NuclearReactorMultiblockBlockEntity", "modern_industrialization:nuclear_reactor"},
@@ -610,11 +500,15 @@ final class CoreV2EngineParityTest {
                 {"aztech.modern_industrialization.machines.blockentities.hatches.NuclearHatch", "modern_industrialization:nuclear_item_hatch"},
                 {"net.nuclearteam.createnuclear.content.multiblock.controller.ReactorControllerBlockEntity", "createnuclear:reactor_controller"},
                 {"earth.terrarium.adastra.common.blockentities.machines.OxygenDistributorBlockEntity", "ad_astra:oxygen_distributor"},
+                {"earth.terrarium.adastra.common.blockentities.machines.CryoFreezerBlockEntity", "ad_astra:cryo_freezer"},
                 {"appeng.blockentity.networking.ControllerBlockEntity", "ae2:controller"},
+                {"appeng.blockentity.networking.CableBusBlockEntity", "ae2:cable_bus"},
                 {"appeng.blockentity.crafting.CraftingBlockEntity", "ae2:crafting_unit"},
                 {"com.refinedmods.refinedstorage.common.controller.ControllerBlockEntity", "refinedstorage:controller"},
                 {"com.project.explosive.block.C4BlockEntity", "projectexplosive:c4"},
-                {"com.unknown.SomeGenericTile", "projectexplosive:detonator"}
+                {"com.gregtechceu.gtceu.api.machine.steam.LargeBoilerMachine", "gtceu:bronze_large_boiler"},
+                {"me.desht.pneumaticcraft.common.block.entity.PressureTubeBlockEntity", "pneumaticcraft:pressure_tube"},
+                {"com.enderio.enderio.content.conduits.ConduitBlockEntity", "enderio:conduit"}
         };
         for (String[] pair : tier0BlockEntities) {
             assertTrue(GovernorSafetyAllowlist.isProtectedBlockEntityClassOrId(pair[0], pair[1]),
@@ -623,6 +517,7 @@ final class CoreV2EngineParityTest {
 
         assertTrue(GovernorSafetyAllowlist.isProtectedEntityClassOrId("com.project.explosive.entity.NukeEntity", "projectexplosive:nuke"));
         assertTrue(GovernorSafetyAllowlist.isProtectedEntityClassOrId("com.hbm.entity.missile.EntityMissileCustom", "hbm:missile_custom"));
+        assertTrue(GovernorSafetyAllowlist.isProtectedEntityClassOrId("com.github.alexmodguy.alexscaves.server.entity.item.NuclearBombEntity", "alexscaves:nuclear_bomb"));
         assertFalse(GovernorSafetyAllowlist.isProtectedBlockEntityClassOrId("net.minecraft.world.level.block.entity.FurnaceBlockEntity", "minecraft:furnace"));
         assertFalse(GovernorSafetyAllowlist.isProtectedEntityClassOrId("net.minecraft.world.entity.animal.Cow", "minecraft:cow"));
 
@@ -636,18 +531,12 @@ final class CoreV2EngineParityTest {
     }
 
     @Test
-    void hdrTelemetryLoggingPresetsModuleFiltersAndPinnedDirectBufferContracts(@TempDir Path tempDir) throws Exception {
-        assertEquals(0, TickRustNative.nativeCoreTelemetryResetHdr());
-        for (int i = 0; i < 50; i++) {
-            TickRustNative.nativeCoreTelemetryRecordHdr(3, 100L);
-        }
-        for (int i = 0; i < 45; i++) {
-            TickRustNative.nativeCoreTelemetryRecordHdr(3, 1_000L);
-        }
-        for (int i = 0; i < 4; i++) {
-            TickRustNative.nativeCoreTelemetryRecordHdr(3, 10_000L);
-        }
-        TickRustNative.nativeCoreTelemetryRecordHdr(3, 100_000L);
+    void pureJavaHdrLoggingPresets50ModulesAndPinnedDirectBufferContracts(@TempDir Path tempDir) throws Exception {
+        CoreBlockEntityClusterEngine.resetModuleStats();
+        for (int i = 0; i < 50; i++) CoreBlockEntityClusterEngine.recordHdrSample(3, 100L);
+        for (int i = 0; i < 45; i++) CoreBlockEntityClusterEngine.recordHdrSample(3, 1_000L);
+        for (int i = 0; i < 4; i++) CoreBlockEntityClusterEngine.recordHdrSample(3, 10_000L);
+        CoreBlockEntityClusterEngine.recordHdrSample(3, 100_000L);
 
         CoreBlockEntityClusterEngine.HdrSlotStats[] slots = CoreBlockEntityClusterEngine.exportHdrSlots();
         assertNotNull(slots[3]);
@@ -743,27 +632,31 @@ final class CoreV2EngineParityTest {
                 assertNotEquals("mutated_sentinel", id.requiredModIds()[0]);
             }
         }
-        assertEquals(10, coreCount);
-        assertEquals(35, compatCount);
+        assertEquals(14, coreCount, "Expected 14 Core modules in v2.1.0");
+        assertEquals(36, compatCount, "Expected 36 Compat modules in v2.1.0");
+        assertEquals(TickRustModuleId.CORE_ASYNC_POI_PREFETCH, TickRustModuleId.byKey("core_async_poi_prefetch"));
+        assertEquals(TickRustModuleId.CORE_BITMASK_SPAWNER, TickRustModuleId.byKey("core_bitmask_spawner"));
+        assertEquals(TickRustModuleId.CORE_INLINE_BLOCK_COLLISION, TickRustModuleId.byKey("core_inline_block_collision"));
+        assertEquals(TickRustModuleId.CORE_PROFILER_FASTPATH, TickRustModuleId.byKey("core_profiler_fastpath"));
+        assertEquals(TickRustModuleId.COMPAT_DOESPOTATOTICK, TickRustModuleId.byKey("compat_doespotatotick"));
         assertNull(TickRustModuleId.byKey("compat_storage_and_multiblocks"));
         assertNull(TickRustModuleId.byKey("compat_create_and_sable"));
-        assertEquals(TickRustModuleId.COMPAT_CREATE, TickRustModuleId.byKey("compat_create"));
-        assertEquals(TickRustModuleId.COMPAT_SABLE, TickRustModuleId.byKey("compat_sable"));
-        assertEquals(TickRustModuleId.CORE_ITEM_XP_MERGE, TickRustModuleId.byKey("core_item_xp_merge"));
-        assertEquals(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR, TickRustModuleId.byKey("core_adaptive_mspt_governor"));
-        assertEquals(TickRustModuleId.COMPAT_HYDRAKERNEL, TickRustModuleId.byKey("compat_hydrakernel"));
-        assertEquals(TickRustModuleId.COMPAT_SAROSSLOPES, TickRustModuleId.byKey("compat_sarosslopes"));
-        assertEquals(TickRustModuleId.COMPAT_CABLE_FACADES, TickRustModuleId.byKey("compat_cable_facades"));
-        assertEquals(TickRustModuleId.COMPAT_LEAF_EVENTS, TickRustModuleId.byKey("compat_leaf_events"));
         assertArrayEquals(new String[]{"flowing_fluids"}, TickRustModuleId.COMPAT_FLOWING_FLUIDS.requiredModIds());
         assertFalse(TickRustModuleId.COMPAT_FLOWING_FLUIDS.isAnyRequiredModLoaded(Set.of("fluid")::contains));
         assertTrue(TickRustModuleId.COMPAT_CREATE.isAnyRequiredModLoaded(Set.of("fluid")::contains));
 
         long pinnedBase = PinnedDirectBuffer.totalPinnedBytes();
-        PinnedDirectBuffer pinned = new PinnedDirectBuffer(32_768);
-        assertEquals(0, pinned.capacity());
+        PinnedDirectBuffer nonPow2 = new PinnedDirectBuffer(12_288);
+        assertEquals(16_384, nonPow2.maxCapacity(), "Non-pow2 maxCapacity must round up to 16384 (TR-AUD-018)");
+        ByteBuffer p1 = nonPow2.ensureCapacity(12_288);
+        assertEquals(16_384, nonPow2.capacity());
+        assertSame(p1, nonPow2.ensureCapacity(12_288), "Reuse must not allocate unpinned buffers");
+        assertEquals(pinnedBase + 16_384L, PinnedDirectBuffer.totalPinnedBytes());
+        nonPow2.release();
+        assertEquals(0, nonPow2.capacity());
         assertEquals(pinnedBase, PinnedDirectBuffer.totalPinnedBytes());
 
+        PinnedDirectBuffer pinned = new PinnedDirectBuffer(32_768);
         ByteBuffer b1 = pinned.ensureCapacity(5_000);
         assertTrue(b1.isDirect());
         assertEquals(ByteOrder.LITTLE_ENDIAN, b1.order());

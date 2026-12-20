@@ -29,9 +29,11 @@ public final class AdChimneysCache {
     private static final Object LUT_LOCK = new Object();
     private static volatile byte[] emitterCandidateLut = new byte[4096];
 
+    private record LastSmokeSlot(WeakReference<ServerLevel> levelRef, Map<?, ?> sources) {
+    }
+
     private static final Map<ServerLevel, Map<?, ?>> LEVEL_SMOKE_MAPS = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastLevelRef;
-    private static Map<?, ?> lastSmokeMap;
+    private static volatile LastSmokeSlot lastSlot;
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_ADPOTHER_AND_SMOG, AdChimneysCache::clearAll);
@@ -61,8 +63,7 @@ public final class AdChimneysCache {
         }
         synchronized (LEVEL_SMOKE_MAPS) {
             LEVEL_SMOKE_MAPS.clear();
-            lastLevelRef = null;
-            lastSmokeMap = null;
+            lastSlot = null;
         }
     }
 
@@ -78,10 +79,9 @@ public final class AdChimneysCache {
         }
         synchronized (LEVEL_SMOKE_MAPS) {
             LEVEL_SMOKE_MAPS.remove(level);
-            WeakReference<ServerLevel> ref = lastLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastLevelRef = null;
-                lastSmokeMap = null;
+            LastSmokeSlot slot = lastSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastSlot = null;
             }
         }
     }
@@ -159,18 +159,14 @@ public final class AdChimneysCache {
     }
 
     private static Map<?, ?> getSmokeSourcesMap(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            Map<?, ?> cached = lastSmokeMap;
-            if (cached != null) {
-                return cached;
-            }
+        LastSmokeSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.sources();
         }
         synchronized (LEVEL_SMOKE_MAPS) {
             Map<?, ?> existing = LEVEL_SMOKE_MAPS.get(level);
             if (existing != null) {
-                lastLevelRef = new WeakReference<>(level);
-                lastSmokeMap = existing;
+                lastSlot = new LastSmokeSlot(new WeakReference<>(level), existing);
                 return existing;
             }
             try {
@@ -185,8 +181,7 @@ public final class AdChimneysCache {
                 Map<?, ?> sources = (Map<?, ?>) SMOKE_SOURCES_GETTER.invokeExact((Object) loc);
                 if (sources != null) {
                     LEVEL_SMOKE_MAPS.put(level, sources);
-                    lastLevelRef = new WeakReference<>(level);
-                    lastSmokeMap = sources;
+                    lastSlot = new LastSmokeSlot(new WeakReference<>(level), sources);
                 }
                 return sources;
             } catch (Throwable ignored) {

@@ -26,6 +26,9 @@ public abstract class OrbitalStationMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ORBITAL_AND_MACHINES)) {
             return;
         }
+        if (level == null || level.isClientSide()) {
+            return;
+        }
         if (this.errorTimer <= 0 && this.errorsAt != null && !this.errorsAt.isEmpty()) {
             this.errorsAt.clear();
         }

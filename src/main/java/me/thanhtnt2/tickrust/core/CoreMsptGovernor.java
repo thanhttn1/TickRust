@@ -2,15 +2,15 @@ package me.thanhtnt2.tickrust.core;
 
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
-import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
-import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.List;
 
 public final class CoreMsptGovernor {
     private static final Logger LOGGER = LoggerFactory.getLogger("TickRust/Governor");
@@ -22,6 +22,8 @@ public final class CoreMsptGovernor {
 
     private static final int RING_SIZE = 64;
     private static final double EWMA_ALPHA = 0.15;
+    private static final double MAX_SAMPLE_MS = 250.0;
+    private static final double HYSTERESIS_MS = 2.5;
     private static final long EMERGENCY_WARN_COOLDOWN_NS = 30_000_000_000L;
 
     private static long tickStartNs = 0L;
@@ -38,7 +40,7 @@ public final class CoreMsptGovernor {
     private static volatile long throttledEntityTicks = 0L;
     private static volatile long protectedTier0Ticks = 0L;
 
-    private static final JavaGovernorState JAVA_FALLBACK = new JavaGovernorState();
+    private static final JavaGovernorState STATE = new JavaGovernorState();
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR, CoreMsptGovernor::reset);
@@ -63,7 +65,9 @@ public final class CoreMsptGovernor {
 
     public static void onServerTickPre() {
         serverTickCount++;
-        if (RuntimeFlags.isGovernorEnabled() || RuntimeFlags.isTelemetryEnabled()) {
+        if (RuntimeFlags.isGovernorEnabled()
+                || RuntimeFlags.isTelemetryEnabled()
+                || RuntimeFlags.isEnabled(TickRustModuleId.CORE_TRACKER_DIFF)) {
             tickStartNs = System.nanoTime();
         } else {
             tickStartNs = 0L;
@@ -78,7 +82,7 @@ public final class CoreMsptGovernor {
         }
         long durationNs = Math.max(0L, System.nanoTime() - start);
         if (!RuntimeFlags.isGovernorEnabled()) {
-            long packed = JAVA_FALLBACK.recordTick(
+            long packed = STATE.recordTick(
                     durationNs,
                     RuntimeFlags.getGovernorTargetMspt(),
                     RuntimeFlags.getGovernorTier2StartMs(),
@@ -100,12 +104,7 @@ public final class CoreMsptGovernor {
         double hardCap = RuntimeFlags.getGovernorHardCapMs();
         int maxStride = RuntimeFlags.getGovernorMaxStride();
 
-        long packed;
-        if (NativeBridgeLoader.isNativeActive()) {
-            packed = TickRustNative.nativeCoreGovernorRecordTick(durationNs, target, t2, t3, hardCap, maxStride);
-        } else {
-            packed = JAVA_FALLBACK.recordTick(durationNs, target, t2, t3, hardCap, maxStride);
-        }
+        long packed = STATE.recordTick(durationNs, target, t2, t3, hardCap, maxStride);
 
         int prevPressure = pressure;
         int nextPressure = unpackPressure(packed);
@@ -159,6 +158,20 @@ public final class CoreMsptGovernor {
             return true;
         }
         throttledBeTicks++;
+        return false;
+    }
+
+    public static boolean hasPlayerPassenger(Entity entity) {
+        if (entity == null || !entity.isVehicle()) {
+            return false;
+        }
+        List<Entity> passengers = entity.getPassengers();
+        for (int i = 0, len = passengers.size(); i < len; i++) {
+            Entity p = passengers.get(i);
+            if (p instanceof Player || (p.isVehicle() && hasPlayerPassenger(p))) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -221,14 +234,8 @@ public final class CoreMsptGovernor {
         throttledBeTicks = 0L;
         throttledEntityTicks = 0L;
         protectedTier0Ticks = 0L;
-        JAVA_FALLBACK.reset();
+        STATE.reset();
         GovernorSafetyAllowlist.clearCaches();
-        if (NativeBridgeLoader.isLibraryLoaded()) {
-            try {
-                TickRustNative.nativeCoreGovernorReset();
-            } catch (Throwable ignored) {
-            }
-        }
     }
 
     public static String pressureName(int p) {
@@ -270,13 +277,15 @@ public final class CoreMsptGovernor {
         private final long[] sortScratch = new long[RING_SIZE];
         private int count = 0;
         private int cursor = 0;
-        private double ewmaNs = 0.0;
+        private double ewmaMs = 0.0;
+        private int currentPressure = PRESSURE_CALM;
 
         public synchronized void reset() {
             Arrays.fill(ringNs, 0L);
             count = 0;
             cursor = 0;
-            ewmaNs = 0.0;
+            ewmaMs = 0.0;
+            currentPressure = PRESSURE_CALM;
         }
 
         public synchronized long recordTick(
@@ -288,13 +297,13 @@ public final class CoreMsptGovernor {
                 int maxStride
         ) {
             long clampedNs = Math.max(0L, tickDurationNs);
-            double durMs = clampedNs / 1_000_000.0;
+            double durMs = Math.min(MAX_SAMPLE_MS, clampedNs / 1_000_000.0);
             if (count == 0) {
-                ewmaNs = durMs;
+                ewmaMs = durMs;
             } else {
-                ewmaNs = ewmaNs * (1.0 - EWMA_ALPHA) + durMs * EWMA_ALPHA;
+                ewmaMs = ewmaMs * (1.0 - EWMA_ALPHA) + durMs * EWMA_ALPHA;
             }
-            ringNs[cursor] = clampedNs;
+            ringNs[cursor] = Math.min(clampedNs, 250_000_000L);
             cursor = (cursor + 1) & (RING_SIZE - 1);
             if (count < RING_SIZE) {
                 count++;
@@ -305,7 +314,6 @@ public final class CoreMsptGovernor {
             int p95Idx = Math.min(count - 1, Math.max(0, ((count * 95 + 99) / 100) - 1));
             long p95NsVal = sortScratch[p95Idx];
             double p95Ms = p95NsVal / 1_000_000.0;
-            double ewmaMs = ewmaNs;
 
             double target = (Double.isFinite(targetMspt) && targetMspt > 1.0) ? targetMspt : 44.0;
             double t2 = (Double.isFinite(tier2StartMs) && tier2StartMs > 0.0) ? tier2StartMs : target * 0.85;
@@ -314,23 +322,21 @@ public final class CoreMsptGovernor {
             int maxS = Math.max(1, Math.min(16, maxStride));
 
             double loadMs = Math.max(ewmaMs, p95Ms * 0.90);
-            int p;
+            int p = resolvePressureWithHysteresis(loadMs, t2, t3, cap, currentPressure);
+            currentPressure = p;
+
             int s2;
             int s3;
-            if (loadMs >= cap) {
-                p = PRESSURE_EMERGENCY;
+            if (p == PRESSURE_EMERGENCY) {
                 s2 = maxS;
                 s3 = maxS;
-            } else if (loadMs >= t3) {
-                p = PRESSURE_THROTTLING;
+            } else if (p == PRESSURE_THROTTLING) {
                 s2 = rampStride(loadMs, t2, cap, maxS);
                 s3 = rampStride(loadMs, t3, cap, maxS);
-            } else if (loadMs >= t2) {
-                p = PRESSURE_ELEVATED;
+            } else if (p == PRESSURE_ELEVATED) {
                 s2 = rampStride(loadMs, t2, cap, maxS);
                 s3 = 1;
             } else {
-                p = PRESSURE_CALM;
                 s2 = 1;
                 s3 = 1;
             }
@@ -342,6 +348,30 @@ public final class CoreMsptGovernor {
                     | (((long) (s3 & 0xFF)) << 16)
                     | ((ewmaMicro & 0xF_FFFFL) << 24)
                     | ((p95Micro & 0xF_FFFFL) << 44);
+        }
+
+        private static int resolvePressureWithHysteresis(
+                double loadMs, double t2, double t3, double cap, int prev
+        ) {
+            if (loadMs >= cap) {
+                return PRESSURE_EMERGENCY;
+            }
+            if (prev == PRESSURE_EMERGENCY && loadMs >= Math.max(t3, cap - HYSTERESIS_MS)) {
+                return PRESSURE_EMERGENCY;
+            }
+            if (loadMs >= t3) {
+                return PRESSURE_THROTTLING;
+            }
+            if (prev >= PRESSURE_THROTTLING && loadMs >= Math.max(t2, t3 - HYSTERESIS_MS)) {
+                return PRESSURE_THROTTLING;
+            }
+            if (loadMs >= t2) {
+                return PRESSURE_ELEVATED;
+            }
+            if (prev >= PRESSURE_ELEVATED && loadMs >= Math.max(0.0, t2 - HYSTERESIS_MS)) {
+                return PRESSURE_ELEVATED;
+            }
+            return PRESSURE_CALM;
         }
 
         private static int rampStride(double loadMs, double startMs, double capMs, int maxS) {

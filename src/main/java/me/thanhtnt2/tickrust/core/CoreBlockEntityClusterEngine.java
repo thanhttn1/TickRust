@@ -1,18 +1,15 @@
 package me.thanhtnt2.tickrust.core;
 
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
-import me.thanhtnt2.tickrust.nativebridge.DirectBufferPool;
-import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
-import me.thanhtnt2.tickrust.nativebridge.PinnedDirectBuffer;
-import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
 
-import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,13 +17,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 public final class CoreBlockEntityClusterEngine {
     public static final int HDR_SLOT_COUNT = 16;
-    private static final int HDR_RECORD_BYTES = 48;
+    private static final int HDR_BUCKETS = 64;
+    private static final int HDR_MAX_SLOTS = 64;
     private static final int MIN_TICKERS_TO_CLUSTER = 16;
+    private static final int MAX_TIMING_BUCKETS = 256;
 
     private static final Comparator<TickingBlockEntity> CHUNK_KEY_COMPARATOR = (a, b) -> {
         BlockPos pa = a.getPos();
@@ -43,25 +41,19 @@ public final class CoreBlockEntityClusterEngine {
     private static final long[] MODULE_MAX_NS = new long[MODULE_COUNT];
     private static final int[] MODULE_HDR_SLOT = new int[MODULE_COUNT];
 
+    private static final long[] HDR_HIST = new long[HDR_MAX_SLOTS * HDR_BUCKETS];
+    private static final long[] HDR_COUNT = new long[HDR_MAX_SLOTS];
+    private static final long[] HDR_TOTAL_NS = new long[HDR_MAX_SLOTS];
+    private static final long[] HDR_MAX_NS = new long[HDR_MAX_SLOTS];
+
     private static volatile boolean profilerActive = false;
     private static int profileTicksRemaining = 0;
     private static int profileTicksElapsed = 0;
     private static long profileStartWallNs = 0L;
     private static Consumer<ProfileCompletion> profileOnComplete;
-    private static final ConcurrentHashMap<String, ProfileBucket> BE_PROFILE_BUCKETS = new ConcurrentHashMap<>(128);
-
-    private static volatile long telemetryHandle = 0L;
-    private static final Map<String, Integer> NAME_TO_ID = new ConcurrentHashMap<>();
-    private static final Map<Integer, String> ID_TO_NAME = new ConcurrentHashMap<>();
-    private static final AtomicInteger NEXT_ID = new AtomicInteger(1);
-
-    private static final int SAMPLE_BATCH_CAP = 128;
-    private static final long[] SAMPLE_KEYS = new long[SAMPLE_BATCH_CAP];
-    private static final long[] SAMPLE_NS = new long[SAMPLE_BATCH_CAP];
-    private static int sampleCursor = 0;
-
-    private static final ThreadLocal<PinnedDirectBuffer> TELEMETRY_BUF =
-            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(SAMPLE_BATCH_CAP * 16));
+    private static final Reference2ObjectOpenHashMap<BlockEntityType<?>, ProfileBucket> BE_PROFILE_BUCKETS =
+            new Reference2ObjectOpenHashMap<>(128);
+    private static final ConcurrentHashMap<String, TimingBucket> TIMING_BUCKETS = new ConcurrentHashMap<>(64);
 
     static {
         Arrays.fill(MODULE_HDR_SLOT, -1);
@@ -72,8 +64,8 @@ public final class CoreBlockEntityClusterEngine {
         MODULE_HDR_SLOT[TickRustModuleId.CORE_EXPLOSION_DDA.ordinal()] = 4;
         MODULE_HDR_SLOT[TickRustModuleId.CORE_POTENTIAL_SIMD.ordinal()] = 5;
         MODULE_HDR_SLOT[TickRustModuleId.CORE_TRACKER_DIFF.ordinal()] = 6;
+        MODULE_HDR_SLOT[TickRustModuleId.CORE_BITMASK_SPAWNER.ordinal()] = 7;
         RuntimeFlags.registerDisableCallback(TickRustModuleId.CORE_CHUNK_CLUSTER_BE, CoreBlockEntityClusterEngine::shutdownTelemetry);
-        RuntimeFlags.registerNativeDisableCallback(CoreBlockEntityClusterEngine::shutdownTelemetry);
     }
 
     public record ModuleStats(
@@ -169,8 +161,22 @@ public final class CoreBlockEntityClusterEngine {
         if (clamped > MODULE_MAX_NS[ord]) {
             MODULE_MAX_NS[ord] = clamped;
         }
-        if (hdrSlotId >= 0 && hdrSlotId < HDR_SLOT_COUNT && NativeBridgeLoader.isNativeActive()) {
-            TickRustNative.nativeCoreTelemetryRecordHdr(hdrSlotId, clamped);
+        if (hdrSlotId >= 0 && hdrSlotId < HDR_MAX_SLOTS) {
+            recordHdrSample(hdrSlotId, clamped);
+        }
+    }
+
+    public static void recordHdrSample(int slotId, long elapsedNs) {
+        if (slotId < 0 || slotId >= HDR_MAX_SLOTS) {
+            return;
+        }
+        long clamped = Math.max(0L, elapsedNs);
+        int bucket = clamped <= 0L ? 0 : Math.min(63, 63 - Long.numberOfLeadingZeros(clamped));
+        HDR_HIST[(slotId << 6) | bucket]++;
+        HDR_COUNT[slotId]++;
+        HDR_TOTAL_NS[slotId] += clamped;
+        if (clamped > HDR_MAX_NS[slotId]) {
+            HDR_MAX_NS[slotId] = clamped;
         }
     }
 
@@ -178,12 +184,19 @@ public final class CoreBlockEntityClusterEngine {
         if (!profilerActive || be == null) {
             return;
         }
-        ResourceLocation key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType());
-        String name = key != null ? key.toString() : be.getClass().getSimpleName();
+        BlockEntityType<?> type = be.getType();
+        if (type == null) {
+            return;
+        }
         long clamped = Math.max(0L, elapsedNs);
-        ProfileBucket bucket = BE_PROFILE_BUCKETS.computeIfAbsent(name, k -> new ProfileBucket());
-        bucket.add(clamped);
-        recordTiming(name, clamped);
+        synchronized (BE_PROFILE_BUCKETS) {
+            ProfileBucket bucket = BE_PROFILE_BUCKETS.get(type);
+            if (bucket == null) {
+                bucket = new ProfileBucket();
+                BE_PROFILE_BUCKETS.put(type, bucket);
+            }
+            bucket.add(clamped);
+        }
     }
 
     public static synchronized boolean startProfile(int seconds, Consumer<ProfileCompletion> onComplete) {
@@ -191,7 +204,9 @@ public final class CoreBlockEntityClusterEngine {
             return false;
         }
         int clampedSec = Math.max(1, Math.min(300, seconds));
-        BE_PROFILE_BUCKETS.clear();
+        synchronized (BE_PROFILE_BUCKETS) {
+            BE_PROFILE_BUCKETS.clear();
+        }
         profileTicksRemaining = clampedSec * 20;
         profileTicksElapsed = 0;
         profileStartWallNs = System.nanoTime();
@@ -234,18 +249,24 @@ public final class CoreBlockEntityClusterEngine {
         profileTicksRemaining = 0;
         profileOnComplete = null;
         double durationSec = Math.max(0.05, (System.nanoTime() - profileStartWallNs) / 1_000_000_000.0);
-        List<ProfileEntry> topBes = snapshotTopBuckets(BE_PROFILE_BUCKETS, 25);
+        List<ProfileEntry> topBes = snapshotTopBlockEntityBuckets(25);
         String report = TickRustDiagnostics.buildProfileReport(profileTicksElapsed, durationSec, topBes);
         Path dumpPath = RuntimeFlags.isAutoDumpProfile() ? TickRustDiagnostics.dumpReport("profile", report) : null;
         return new ProfileCompletion(profileTicksElapsed, durationSec, topBes, report, dumpPath);
     }
 
-    private static List<ProfileEntry> snapshotTopBuckets(ConcurrentHashMap<String, ProfileBucket> map, int limit) {
-        List<ProfileEntry> entries = new ArrayList<>(map.size());
-        for (Map.Entry<String, ProfileBucket> e : map.entrySet()) {
-            ProfileBucket b = e.getValue();
-            if (b.count > 0L) {
-                entries.add(new ProfileEntry(e.getKey(), b.count, b.totalNs, b.maxNs));
+    private static List<ProfileEntry> snapshotTopBlockEntityBuckets(int limit) {
+        List<ProfileEntry> entries;
+        synchronized (BE_PROFILE_BUCKETS) {
+            entries = new ArrayList<>(BE_PROFILE_BUCKETS.size());
+            for (var it = BE_PROFILE_BUCKETS.reference2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+                var e = it.next();
+                ProfileBucket b = e.getValue();
+                if (b.count > 0L) {
+                    ResourceLocation key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(e.getKey());
+                    String name = key != null ? key.toString() : String.valueOf(e.getKey());
+                    entries.add(new ProfileEntry(name, b.count, b.totalNs, b.maxNs));
+                }
             }
         }
         entries.sort((a, b) -> Long.compare(b.totalNs(), a.totalNs()));
@@ -284,29 +305,43 @@ public final class CoreBlockEntityClusterEngine {
 
     public static HdrSlotStats[] exportHdrSlots() {
         HdrSlotStats[] result = new HdrSlotStats[HDR_SLOT_COUNT];
-        if (!NativeBridgeLoader.isNativeActive()) {
-            return result;
-        }
-        int outBytes = HDR_SLOT_COUNT * HDR_RECORD_BYTES;
-        try (DirectBufferPool.Lease lease = DirectBufferPool.acquire(outBytes)) {
-            ByteBuffer out = lease.buffer();
-            int n = TickRustNative.nativeCoreTelemetryExportHdr(out, HDR_SLOT_COUNT);
-            int count = Math.max(0, Math.min(n, HDR_SLOT_COUNT));
-            for (int i = 0; i < count; i++) {
-                int off = i * HDR_RECORD_BYTES;
-                result[i] = new HdrSlotStats(
-                        i,
-                        out.getLong(off),
-                        out.getLong(off + 8),
-                        out.getLong(off + 16),
-                        out.getLong(off + 24),
-                        out.getLong(off + 32),
-                        out.getLong(off + 40)
+        for (int s = 0; s < HDR_SLOT_COUNT; s++) {
+            long cnt = HDR_COUNT[s];
+            long max = HDR_MAX_NS[s];
+            long total = HDR_TOTAL_NS[s];
+            if (cnt <= 0L) {
+                result[s] = new HdrSlotStats(s, 0L, 0L, 0L, 0L, 0L, 0L);
+            } else {
+                result[s] = new HdrSlotStats(
+                        s,
+                        cnt,
+                        total,
+                        quantileNs(s, cnt, 0.50, max),
+                        quantileNs(s, cnt, 0.95, max),
+                        quantileNs(s, cnt, 0.99, max),
+                        max
                 );
             }
-        } catch (Throwable ignored) {
         }
         return result;
+    }
+
+    private static long quantileNs(int slotId, long count, double q, long maxNs) {
+        long target = Math.max(1L, (long) Math.ceil(count * q));
+        long acc = 0L;
+        int base = slotId << 6;
+        for (int b = 0; b < HDR_BUCKETS; b++) {
+            acc += HDR_HIST[base | b];
+            if (acc >= target) {
+                if (b == 0) {
+                    return 0L;
+                }
+                long lo = 1L << b;
+                long est = b > 1 ? lo + (1L << (b - 2)) : lo;
+                return Math.min(maxNs, est);
+            }
+        }
+        return maxNs;
     }
 
     public static void resetModuleStats() {
@@ -316,78 +351,53 @@ public final class CoreBlockEntityClusterEngine {
         Arrays.fill(MODULE_SKIPS, 0L);
         Arrays.fill(MODULE_TOTAL_NS, 0L);
         Arrays.fill(MODULE_MAX_NS, 0L);
-        if (NativeBridgeLoader.isLibraryLoaded()) {
-            try {
-                TickRustNative.nativeCoreTelemetryResetHdr();
-            } catch (Throwable ignored) {
-            }
-        }
+        Arrays.fill(HDR_HIST, 0L);
+        Arrays.fill(HDR_COUNT, 0L);
+        Arrays.fill(HDR_TOTAL_NS, 0L);
+        Arrays.fill(HDR_MAX_NS, 0L);
     }
 
     public static void recordTiming(String bucketName, long elapsedNanos) {
         if (!RuntimeFlags.isTelemetryEnabled() || !RuntimeFlags.isEnabled(TickRustModuleId.CORE_CHUNK_CLUSTER_BE)) {
             return;
         }
-        if (!NativeBridgeLoader.isNativeActive()) {
+        if (bucketName == null || bucketName.isEmpty()) {
             return;
         }
-        int id = NAME_TO_ID.computeIfAbsent(bucketName, k -> {
-            int assigned = NEXT_ID.getAndIncrement();
-            ID_TO_NAME.put(assigned, k);
-            return assigned;
-        });
-        synchronized (SAMPLE_KEYS) {
-            SAMPLE_KEYS[sampleCursor] = id;
-            SAMPLE_NS[sampleCursor] = elapsedNanos;
-            sampleCursor++;
-            if (sampleCursor >= SAMPLE_BATCH_CAP) {
-                flushSamplesLocked();
+        TimingBucket bucket = TIMING_BUCKETS.get(bucketName);
+        if (bucket == null) {
+            if (TIMING_BUCKETS.size() >= MAX_TIMING_BUCKETS) {
+                return;
             }
+            bucket = TIMING_BUCKETS.computeIfAbsent(bucketName, k -> new TimingBucket());
         }
+        bucket.add(Math.max(0L, elapsedNanos));
     }
 
     public static List<String> topReportLines(int maxK) {
         List<String> lines = new ArrayList<>();
         int k = Math.max(1, Math.min(50, maxK));
-        if (!BE_PROFILE_BUCKETS.isEmpty()) {
-            List<ProfileEntry> entries = snapshotTopBuckets(BE_PROFILE_BUCKETS, k);
-            for (int i = 0; i < entries.size(); i++) {
-                ProfileEntry e = entries.get(i);
+        List<ProfileEntry> beEntries = snapshotTopBlockEntityBuckets(k);
+        if (!beEntries.isEmpty()) {
+            for (int i = 0; i < beEntries.size(); i++) {
+                ProfileEntry e = beEntries.get(i);
                 lines.add(String.format("#%d %s — total: %.2f ms | avg: %.2f us | max: %.2f us (n=%d)",
                         i + 1, e.name(), e.totalMs(), e.avgUs(), e.maxUs(), e.count()));
             }
             return lines;
         }
-        if (!NativeBridgeLoader.isNativeActive()) {
-            lines.add("Telemetry requires Native Rust engine active (or run /tickrust profile 15).");
-            return lines;
-        }
-        synchronized (SAMPLE_KEYS) {
-            if (sampleCursor > 0) {
-                flushSamplesLocked();
-            }
-        }
-        long handle = telemetryHandle;
-        if (handle <= 0) {
+        if (TIMING_BUCKETS.isEmpty()) {
             lines.add("No timing samples recorded yet (run /tickrust profile 15 for per-BlockEntity breakdown).");
             return lines;
         }
-        int outBytes = k * 24;
-        try (DirectBufferPool.Lease outLease = DirectBufferPool.acquire(outBytes)) {
-            ByteBuffer out = outLease.buffer();
-            int n = TickRustNative.nativeTelemetryExportTop(handle, k, out, outBytes);
-            if (n <= 0) {
-                lines.add("No timing samples recorded yet.");
-                return lines;
-            }
-            for (int i = 0; i < n; i++) {
-                int off = i * 24;
-                int id = out.getInt(off);
-                double ewmaUs = out.getDouble(off + 8) / 1000.0;
-                double peakUs = out.getLong(off + 16) / 1000.0;
-                String name = ID_TO_NAME.getOrDefault(id, "bucket#" + id);
-                lines.add(String.format("#%d %s — avg: %.2f us | peak: %.2f us", i + 1, name, ewmaUs, peakUs));
-            }
+        List<Map.Entry<String, TimingBucket>> sorted = new ArrayList<>(TIMING_BUCKETS.entrySet());
+        sorted.sort((a, b) -> Double.compare(b.getValue().ewmaNs, a.getValue().ewmaNs));
+        int n = Math.min(k, sorted.size());
+        for (int i = 0; i < n; i++) {
+            Map.Entry<String, TimingBucket> e = sorted.get(i);
+            TimingBucket b = e.getValue();
+            lines.add(String.format("#%d %s — avg: %.2f us | peak: %.2f us",
+                    i + 1, e.getKey(), b.ewmaNs / 1000.0, b.maxNs / 1000.0));
         }
         return lines;
     }
@@ -396,37 +406,10 @@ public final class CoreBlockEntityClusterEngine {
         profilerActive = false;
         profileTicksRemaining = 0;
         profileOnComplete = null;
-        TELEMETRY_BUF.get().release();
-        long h = telemetryHandle;
-        telemetryHandle = 0L;
-        if (h > 0 && NativeBridgeLoader.isLibraryLoaded()) {
-            TickRustNative.nativeArenaFree(h);
+        synchronized (BE_PROFILE_BUCKETS) {
+            BE_PROFILE_BUCKETS.clear();
         }
-        synchronized (SAMPLE_KEYS) {
-            sampleCursor = 0;
-        }
-    }
-
-    private static void flushSamplesLocked() {
-        int n = sampleCursor;
-        sampleCursor = 0;
-        if (n <= 0 || !NativeBridgeLoader.isNativeActive()) {
-            return;
-        }
-        long h = telemetryHandle;
-        if (h <= 0) {
-            h = TickRustNative.nativeTelemetryCreate();
-            telemetryHandle = h;
-        }
-        if (h <= 0) {
-            return;
-        }
-        ByteBuffer buf = TELEMETRY_BUF.get().ensureCapacity(n * 16);
-        for (int i = 0; i < n; i++) {
-            buf.putLong(i * 16, SAMPLE_KEYS[i]);
-            buf.putLong(i * 16 + 8, SAMPLE_NS[i]);
-        }
-        TickRustNative.nativeTelemetryRecord(h, buf, n);
+        TIMING_BUCKETS.clear();
     }
 
     private static long chunkKey(BlockPos pos) {
@@ -446,6 +429,24 @@ public final class CoreBlockEntityClusterEngine {
         void add(long ns) {
             count++;
             totalNs += ns;
+            if (ns > maxNs) {
+                maxNs = ns;
+            }
+        }
+    }
+
+    private static final class TimingBucket {
+        volatile double ewmaNs;
+        volatile long maxNs;
+        private boolean initialized;
+
+        synchronized void add(long ns) {
+            if (!initialized) {
+                ewmaNs = ns;
+                initialized = true;
+            } else {
+                ewmaNs = ewmaNs * 0.85 + ns * 0.15;
+            }
             if (ns > maxNs) {
                 maxNs = ns;
             }

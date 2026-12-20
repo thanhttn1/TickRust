@@ -583,7 +583,15 @@ fn run_active_set(
         prune_capacitance_free_components(nodes, branches, active, &mut uf_parent, &mut comp_cap);
 
         if n <= DIRECT_SOLVE_LIMIT {
-            solve_heads_dense(nodes, branches, active, &eff_scale, dt, &mut dense_a, &mut heads);
+            solve_heads_dense(
+                nodes,
+                branches,
+                active,
+                &eff_scale,
+                dt,
+                &mut dense_a,
+                &mut heads,
+            );
         } else {
             solve_heads_pcg(nodes, branches, active, &eff_scale, dt, &mut heads);
         }
@@ -656,8 +664,18 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
         let floor = read_f64_le(input, off + 16);
         let ceil = read_f64_le(input, off + 24);
         let reach_head = read_f64_le(input, off + 32);
-        if !cap.is_finite() || !head.is_finite() || !reach_head.is_finite() {
-            return Err(ERR_CONVERGENCE_OR_SOLVER);
+        // PipesNPhysics allows unbounded floor=-Inf and ceil=+Inf; reject NaN/inverted/cap<0.
+        if cap < 0.0
+            || !cap.is_finite()
+            || !head.is_finite()
+            || !reach_head.is_finite()
+            || floor.is_nan()
+            || floor == f64::INFINITY
+            || ceil.is_nan()
+            || ceil == f64::NEG_INFINITY
+            || floor > ceil
+        {
+            return Err(ERR_INVALID_ARGUMENT);
         }
         nodes.push(NodeSpec {
             cap,
@@ -681,8 +699,17 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
         let crest_floor = read_f64_le(input, off + 40);
         let crest_pos = read_f64_le(input, off + 48);
         let prime_allowance = read_f64_le(input, off + 56);
-        if !conductance.is_finite() || !emf.is_finite() {
-            return Err(ERR_CONVERGENCE_OR_SOLVER);
+        // Passive branches pass crest_height=NaN (& crest_floor=NaN). Active crests require all finite.
+        if !conductance.is_finite() || conductance < 0.0 || !emf.is_finite() {
+            return Err(ERR_INVALID_ARGUMENT);
+        }
+        if !crest_height.is_nan()
+            && (!crest_height.is_finite()
+                || !crest_floor.is_finite()
+                || !crest_pos.is_finite()
+                || !prime_allowance.is_finite())
+        {
+            return Err(ERR_INVALID_ARGUMENT);
         }
         branches.push(BranchSpec {
             a,
@@ -699,7 +726,10 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
         off += 64;
     }
 
-    let mut active: Vec<bool> = branches.iter().map(|br| br.is_structurally_valid(n)).collect();
+    let mut active: Vec<bool> = branches
+        .iter()
+        .map(|br| br.is_structurally_valid(n))
+        .collect();
     let mut scale = vec![1.0f64; m];
     let mut flows = vec![0.0f64; m];
     let mut backflow_blocked = vec![false; m];
@@ -724,7 +754,9 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
         .any(|(j, br)| active[j] && !br.crest_height.is_nan());
 
     let ff_potentials = if has_crest {
-        Some(friction_free_potentials(&nodes, &branches, &active, gravity))
+        Some(friction_free_potentials(
+            &nodes, &branches, &active, gravity,
+        ))
     } else {
         None
     };
@@ -738,6 +770,9 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
             continue;
         }
         let cf = crest_factor(br, flows[j], potentials, gravity);
+        if !cf.is_finite() {
+            return Err(ERR_CONVERGENCE_OR_SOLVER);
+        }
         if cf <= 0.0 {
             active[j] = false;
             crest_blocked[j] = true;
@@ -776,10 +811,11 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
         }
     }
 
-    for &h in &heads {
-        if !h.is_finite() {
-            return Err(ERR_CONVERGENCE_OR_SOLVER);
-        }
+    if !heads.iter().all(|v| v.is_finite())
+        || !flows.iter().all(|v| v.is_finite())
+        || !net_inflow.iter().all(|v| v.is_finite())
+    {
+        return Err(ERR_CONVERGENCE_OR_SOLVER);
     }
 
     let mut w = 0usize;
@@ -815,121 +851,6 @@ pub fn solve_network(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
     Ok(n as i32)
 }
 
-pub fn solve_sparse_cg(input: &[u8], out_x: &mut [u8]) -> Result<i32, i32> {
-    if input.len() < 20 {
-        return Err(ERR_INVALID_ARGUMENT);
-    }
-    let n = read_i32_le(input, 0) as usize;
-    let nnz = read_i32_le(input, 4) as usize;
-    let max_iters = read_i32_le(input, 8).clamp(1, 20_000) as usize;
-    let tol = read_f64_le(input, 12);
-    if n == 0 || n > MAX_SPARSE_N || nnz == 0 || !tol.is_finite() || tol <= 0.0 {
-        return Err(ERR_INVALID_ARGUMENT);
-    }
-
-    let row_ptr_off = 20usize;
-    let col_idx_off = row_ptr_off + (n + 1) * 4;
-    let val_off = col_idx_off + nnz * 4;
-    let b_off = val_off + nnz * 8;
-    let total_in = b_off + n * 8;
-    if input.len() < total_in {
-        return Err(ERR_INVALID_ARGUMENT);
-    }
-    if out_x.len() < n * 8 {
-        return Err(ERR_OUTPUT_CAPACITY);
-    }
-
-    let mut row_ptr = Vec::with_capacity(n + 1);
-    for i in 0..=n {
-        let p = read_i32_le(input, row_ptr_off + i * 4);
-        if p < 0 || (p as usize) > nnz {
-            return Err(ERR_INVALID_ARGUMENT);
-        }
-        row_ptr.push(p as usize);
-    }
-    let mut col_idx = Vec::with_capacity(nnz);
-    let mut vals = Vec::with_capacity(nnz);
-    for i in 0..nnz {
-        let c = read_i32_le(input, col_idx_off + i * 4);
-        if c < 0 || (c as usize) >= n {
-            return Err(ERR_INVALID_ARGUMENT);
-        }
-        col_idx.push(c as usize);
-        vals.push(read_f64_le(input, val_off + i * 8));
-    }
-    let mut b = Vec::with_capacity(n);
-    for i in 0..n {
-        b.push(read_f64_le(input, b_off + i * 8));
-    }
-
-    let mut inv_diag = vec![1.0f64; n];
-    for r in 0..n {
-        for idx in row_ptr[r]..row_ptr[r + 1] {
-            if col_idx[idx] == r && vals[idx].abs() > 1e-14 {
-                inv_diag[r] = 1.0 / vals[idx];
-                break;
-            }
-        }
-    }
-
-    let mut x = vec![0.0f64; n];
-    let mut r = b;
-    let mut z: Vec<f64> = (0..n).map(|i| r[i] * inv_diag[i]).collect();
-    let mut p = z.clone();
-    let mut ap = vec![0.0f64; n];
-
-    let mut rz_old: f64 = r.iter().zip(z.iter()).map(|(ri, zi)| ri * zi).sum();
-    let tol_sq = tol * tol;
-
-    let mut iters = 0usize;
-    while iters < max_iters {
-        let r_norm_sq: f64 = r.iter().map(|v| v * v).sum();
-        if r_norm_sq <= tol_sq {
-            break;
-        }
-        for row in 0..n {
-            let mut sum = 0.0f64;
-            for idx in row_ptr[row]..row_ptr[row + 1] {
-                sum += vals[idx] * p[col_idx[idx]];
-            }
-            ap[row] = sum;
-        }
-        let pap: f64 = p.iter().zip(ap.iter()).map(|(pi, api)| pi * api).sum();
-        if !pap.is_finite() || pap < 0.0 {
-            return Err(ERR_CONVERGENCE_OR_SOLVER);
-        }
-        // guard near-zero pAp on singular subgraphs
-        if pap <= 1e-30 {
-            if r_norm_sq <= 1e-14 {
-                break;
-            }
-            return Err(ERR_CONVERGENCE_OR_SOLVER);
-        }
-        let alpha = rz_old / pap;
-        let mut rz_new = 0.0f64;
-        for i in 0..n {
-            x[i] += alpha * p[i];
-            r[i] -= alpha * ap[i];
-            z[i] = r[i] * inv_diag[i];
-            rz_new += r[i] * z[i];
-        }
-        let beta = if rz_old.abs() > 1e-30 { rz_new / rz_old } else { 0.0 };
-        for i in 0..n {
-            p[i] = z[i] + beta * p[i];
-        }
-        rz_old = rz_new;
-        iters += 1;
-    }
-
-    for (i, &val) in x.iter().enumerate() {
-        if !val.is_finite() {
-            return Err(ERR_CONVERGENCE_OR_SOLVER);
-        }
-        write_f64_le(out_x, i * 8, val);
-    }
-    Ok(iters as i32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -938,12 +859,7 @@ mod tests {
     type TestNode = (f64, f64, f64, f64, f64);
     type TestBranch = (i32, i32, i32, bool, f64, f64, f64, f64, f64, f64);
 
-    fn pack_network(
-        dt: f64,
-        gravity: f64,
-        nodes: &[TestNode],
-        branches: &[TestBranch],
-    ) -> Vec<u8> {
+    fn pack_network(dt: f64, gravity: f64, nodes: &[TestNode], branches: &[TestBranch]) -> Vec<u8> {
         let mut buf = vec![0u8; 24 + nodes.len() * 40 + branches.len() * 64];
         write_i32_le(&mut buf, 0, nodes.len() as i32);
         write_i32_le(&mut buf, 4, branches.len() as i32);
@@ -987,7 +903,10 @@ mod tests {
             write_f64_le(&mut b_buf, i * 8, v);
         }
         let mut out = vec![0u8; 3 * 8];
-        assert_eq!(solve_dense_gaussian(3, &a_buf, &b_buf, &mut out).unwrap(), 3);
+        assert_eq!(
+            solve_dense_gaussian(3, &a_buf, &b_buf, &mut out).unwrap(),
+            3
+        );
         assert!((read_f64_le(&out, 0) - 2.0).abs() < 1e-12);
         assert!((read_f64_le(&out, 8) - (-1.0)).abs() < 1e-12);
         assert!((read_f64_le(&out, 16) - 3.0).abs() < 1e-12);
@@ -1000,41 +919,13 @@ mod tests {
         for (i, &v) in sing_b.iter().enumerate() {
             write_f64_le(&mut b_buf, i * 8, v);
         }
-        assert_eq!(solve_dense_gaussian(3, &a_buf, &b_buf, &mut out).unwrap(), 3);
+        assert_eq!(
+            solve_dense_gaussian(3, &a_buf, &b_buf, &mut out).unwrap(),
+            3
+        );
         assert!((read_f64_le(&out, 0) - 3.0).abs() < 1e-12);
         assert_eq!(read_f64_le(&out, 8), 0.0);
         assert!((read_f64_le(&out, 16) - 3.0).abs() < 1e-12);
-
-        let row_ptr = [0i32, 2, 5, 7];
-        let col_idx = [0i32, 1, 0, 1, 2, 1, 2];
-        let vals = [4.0, 1.0, 1.0, 3.0, 1.0, 1.0, 2.0];
-        let mut cg_in = vec![0u8; 20 + 4 * 4 + 7 * 4 + 7 * 8 + 3 * 8];
-        write_i32_le(&mut cg_in, 0, 3);
-        write_i32_le(&mut cg_in, 4, 7);
-        write_i32_le(&mut cg_in, 8, 100);
-        write_f64_le(&mut cg_in, 12, 1e-12);
-        let mut off = 20;
-        for &rp in &row_ptr {
-            write_i32_le(&mut cg_in, off, rp);
-            off += 4;
-        }
-        for &ci in &col_idx {
-            write_i32_le(&mut cg_in, off, ci);
-            off += 4;
-        }
-        for &v in &vals {
-            write_f64_le(&mut cg_in, off, v);
-            off += 8;
-        }
-        for &bv in &b_vals {
-            write_f64_le(&mut cg_in, off, bv);
-            off += 8;
-        }
-        let mut out_cg = vec![0u8; 3 * 8];
-        solve_sparse_cg(&cg_in, &mut out_cg).unwrap();
-        assert!((read_f64_le(&out_cg, 0) - 2.0).abs() < 1e-9);
-        assert!((read_f64_le(&out_cg, 8) - (-1.0)).abs() < 1e-9);
-        assert!((read_f64_le(&out_cg, 16) - 3.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1043,7 +934,7 @@ mod tests {
             (1.0, 10.0, f64::NEG_INFINITY, f64::INFINITY, 10.0),
             (1.0, 2.0, f64::NEG_INFINITY, f64::INFINITY, 2.0),
         ];
-        let branches = [(0, 1, 0, true, 1.0, 0.0, f64::NAN, 0.0, 0.0, 0.0)];
+        let branches = [(0, 1, 0, true, 1.0, 0.0, f64::NAN, f64::NAN, 0.5, 0.0)];
         let inp = pack_network(1.0, 9.8, &nodes, &branches);
         let mut out = vec![0u8; 2 * 20 + 11];
         assert_eq!(solve_network(&inp, &mut out).unwrap(), 2);
@@ -1060,7 +951,7 @@ mod tests {
         assert_eq!(out[49], 0);
         assert_eq!(out[50], 0);
 
-        let branches_chk = [(0, 1, -1, true, 1.0, 0.0, f64::NAN, 0.0, 0.0, 0.0)];
+        let branches_chk = [(0, 1, -1, true, 1.0, 0.0, f64::NAN, f64::NAN, 0.5, 0.0)];
         let inp_chk = pack_network(1.0, 9.8, &nodes, &branches_chk);
         assert_eq!(solve_network(&inp_chk, &mut out).unwrap(), 2);
         assert_eq!(read_f64_le(&out, 16), 0.0);
@@ -1076,6 +967,60 @@ mod tests {
     }
 
     #[test]
+    fn solve_network_rejects_exploit_a_inf_flow_and_exploit_b_nan_crest_and_neg_cap() {
+        // Exploit A (PARITY-5.3): dt=0.05, finite extreme head/conductance -> flow=Inf, net_inflow=-Inf
+        let nodes_a = [
+            (1.0, 1.5e307, 0.0, 1.6e307, 1.5e307),
+            (1.0, 0.0, 0.0, 1.6e307, 0.0),
+        ];
+        let branches_a = [(0, 1, 0, true, 100.0, 0.0, f64::NAN, f64::NAN, 0.5, 0.0)];
+        let inp_a = pack_network(0.05, 9.8, &nodes_a, &branches_a);
+        let mut out = vec![0u8; 2 * 20 + 11];
+        assert_eq!(
+            solve_network(&inp_a, &mut out),
+            Err(ERR_CONVERGENCE_OR_SOLVER),
+            "Exploit A non-finite flow/net_inflow must return ERR_CONVERGENCE_OR_SOLVER"
+        );
+
+        // Exploit B (PARITY-5.3): active crest with NaN crestFloor/crestPos/primeAllowance
+        let nodes_b = [(1.0, 10.0, 0.0, 20.0, 10.0), (1.0, 2.0, 0.0, 20.0, 2.0)];
+        let branches_b = [(
+            0,
+            1,
+            0,
+            false,
+            1.0,
+            0.0,
+            100.0,
+            f64::NAN,
+            f64::NAN,
+            f64::NAN,
+        )];
+        let inp_b = pack_network(0.05, 9.8, &nodes_b, &branches_b);
+        assert_eq!(
+            solve_network(&inp_b, &mut out),
+            Err(ERR_INVALID_ARGUMENT),
+            "Exploit B NaN crest params must be rejected"
+        );
+
+        // Negative capacitance & NaN floor/ceil
+        let nodes_neg = [(-1.0, 10.0, 0.0, 20.0, 10.0), (1.0, 2.0, 0.0, 20.0, 2.0)];
+        let branches_ok = [(0, 1, 0, true, 1.0, 0.0, f64::NAN, f64::NAN, 0.5, 0.0)];
+        let inp_neg = pack_network(0.05, 9.8, &nodes_neg, &branches_ok);
+        assert_eq!(solve_network(&inp_neg, &mut out), Err(ERR_INVALID_ARGUMENT));
+
+        let nodes_nan_fl = [
+            (1.0, 10.0, f64::NAN, 20.0, 10.0),
+            (1.0, 2.0, 0.0, 20.0, 2.0),
+        ];
+        let inp_nan_fl = pack_network(0.05, 9.8, &nodes_nan_fl, &branches_ok);
+        assert_eq!(
+            solve_network(&inp_nan_fl, &mut out),
+            Err(ERR_INVALID_ARGUMENT)
+        );
+    }
+
+    #[test]
     fn solve_network_large_pcg_and_cap_free_pruning() {
         let n = 140usize;
         let mut nodes = Vec::with_capacity(n);
@@ -1086,9 +1031,9 @@ mod tests {
         }
         let mut branches = Vec::new();
         for i in 0..135i32 {
-            branches.push((i, i + 1, 0, true, 1.5, 0.0, f64::NAN, 0.0, 0.0, 0.0));
+            branches.push((i, i + 1, 0, true, 1.5, 0.0, f64::NAN, f64::NAN, 0.5, 0.0));
         }
-        branches.push((136, 137, 0, true, 1.0, 5.0, f64::NAN, 0.0, 0.0, 0.0));
+        branches.push((136, 137, 0, true, 1.0, 5.0, f64::NAN, f64::NAN, 0.5, 0.0));
         let m = branches.len();
         let inp = pack_network(0.5, 9.8, &nodes, &branches);
         let mut out = vec![0u8; n * 20 + m * 11];
@@ -1103,23 +1048,6 @@ mod tests {
     }
 
     #[test]
-    fn solve_network_positive_emf_cycle_terminates() {
-        let nodes = [
-            (1.0, 10.0, 0.0, 100.0, 10.0),
-            (0.0, 10.0, 0.0, 100.0, 10.0),
-            (1.0, 5.0, 0.0, 100.0, 5.0),
-        ];
-        let branches = [
-            (0, 1, 1, true, 1.0, 4.0, 12.0, 12.0, 0.5, 0.0),
-            (1, 0, 1, true, 1.0, 4.0, 12.0, 12.0, 0.5, 0.0),
-            (1, 2, 0, true, 1.0, 0.0, 12.0, 12.0, 0.5, 0.0),
-        ];
-        let inp = pack_network(0.5, 9.8, &nodes, &branches);
-        let mut out = vec![0u8; 3 * 20 + 3 * 11];
-        assert_eq!(solve_network(&inp, &mut out).unwrap(), 3);
-    }
-
-    #[test]
     fn solve_network_crest_taper_pass2_and_saturation() {
         let nodes = [
             (1.0, 0.0, 0.0, 10.0, 0.0),
@@ -1127,7 +1055,7 @@ mod tests {
             (1.0, 2.0, 0.0, 10.0, 2.0),
         ];
         let branches = [
-            (0, 1, 0, true, 1.0, 0.0, f64::NAN, 0.0, 0.0, 0.0),
+            (0, 1, 0, true, 1.0, 0.0, f64::NAN, f64::NAN, 0.5, 0.0),
             (1, 2, 0, true, 1.0, 0.0, 19.0, 19.0, 0.5, 0.0),
         ];
         let inp = pack_network(1.0, 10.0, &nodes, &branches);

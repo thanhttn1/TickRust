@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 // kept outside mixin.*: SpongePowered forbids non-mixin/inner classes there
 public final class TickRustMixinPlugin implements IMixinConfigPlugin {
@@ -49,9 +50,11 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
 
     private record Rule(
             TickRustModuleId module,
+            TickRustModuleId[] anyEnabledModules,
             String requiredTargetClass,
             String requiredModId,
-            String standDownIfModLoaded,
+            String[] standDownIfModsLoaded,
+            String lithiumStandDownRule,
             String standDownIfClassExists
     ) {
     }
@@ -61,6 +64,27 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("TickRust/MixinPlugin");
     private static final String MIXIN_PREFIX = "me.thanhtnt2.tickrust.mixin.";
+    private static final String[] NO_MODS = new String[0];
+    private static final String[] C2ME_CHUNK_IO_MODS = new String[]{
+            "c2me", "c2me_rewrites_chunk_system", "c2me_rewrites_chunkio", "c2me_threading_chunkio"
+    };
+
+    private static final TickRustModuleId[] VOXEL_SYNC_CONSUMERS = new TickRustModuleId[]{
+            TickRustModuleId.CORE_ASTAR_PATHFINDING,
+            TickRustModuleId.CORE_SYMMETRIC_LOS,
+            TickRustModuleId.CORE_BITMASK_SPAWNER,
+            TickRustModuleId.CORE_INLINE_BLOCK_COLLISION,
+            TickRustModuleId.COMPAT_FLOWING_FLUIDS,
+            TickRustModuleId.COMPAT_BURNT,
+            TickRustModuleId.COMPAT_SERENE_SEASONS,
+            TickRustModuleId.COMPAT_LEAF_EVENTS,
+            TickRustModuleId.COMPAT_SAROSSLOPES
+    };
+
+    private static final TickRustModuleId[] SPATIAL_ENTITY_CONSUMERS = new TickRustModuleId[]{
+            TickRustModuleId.CORE_ENTITY_SPATIAL_PUSH,
+            TickRustModuleId.CORE_ITEM_XP_MERGE
+    };
 
     private static final Map<String, Rule> MIXIN_RULES = new LinkedHashMap<>();
     private static final Map<String, MixinReport> LIVE_REPORTS = new LinkedHashMap<>();
@@ -70,17 +94,23 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
             new EcosystemDef("modernfix", "ModernFix", "0 collisions"),
             new EcosystemDef("ferritecore", "FerriteCore", "0 collisions"),
             new EcosystemDef("sodium", "Sodium", "Client-only; 0 collisions"),
+            new EcosystemDef("iris", "Iris Shaders", "Client-only renderer; 0 collisions"),
             new EcosystemDef("jasione", "Jasione", "Zero Enum.values() in Mixins"),
-            new EcosystemDef("lithium", "Lithium", "HEAD @Inject seams; PoiManager/Brain untouched"),
+            new EcosystemDef("lithium", "Lithium", "Default-ON vs Opt-In auto stand-down via LithiumCompatProbe"),
+            new EcosystemDef("c2me", "C2ME", "Async .poi stand-down; off-thread chunk sync safe"),
+            new EcosystemDef("doespotatotick", "DoesPotatoTick", "Safety-entity guard, Governor freeze synergy & claim cache"),
+            new EcosystemDef("scalablelux", "ScalableLux", "Lighting engine untouched; 0 collisions"),
+            new EcosystemDef("toms_storage_star_optimized", "Tom's Storage Star Optimized", "Tom's Storage untouched; 0 collisions"),
+            new EcosystemDef("getittogetherdrops", "Get It Together, Drops!", "Auto stand-down on Core Item Merge"),
             new EcosystemDef("servercore", "ServerCore", "Respects merge radius; watch overlap if Governor ON"),
             new EcosystemDef("createadvancedoptimization", "Create Advanced Optimization", "24 patched Create classes avoided"),
             new EcosystemDef("fluidcompat", "FluidCompat", "0 collisions"),
             new EcosystemDef("industrialization_overdrive", "Industrialization Overdrive", "MI CrafterComponent untouched"),
-            new EcosystemDef("collections_of_optimizations", "Collections of Optimizations", "Auto stand-down on BiC Animation & AdAstra Gravity"),
+            new EcosystemDef("collections_of_optimizations", "Collections of Optimizations", "Auto stand-down on BiC Animation & AdAstra Gravity; watch overlap if Governor ON"),
             new EcosystemDef("immersive_optimization", "Immersive Optimization", "Watch overlap if Governor ON"),
             new EcosystemDef("clumps", "Clumps", "Auto stand-down on Core XP Orb Merge"),
             new EcosystemDef("krypton_fnp", "Krypton FNP", "Netty compression untouched"),
-            new EcosystemDef("fluidlogged", "FluidLogged", "Auto stand-down on FlowingFluids tick fast-path"),
+            new EcosystemDef("fluidlogged", "FluidLogged", "Auto stand-down on FlowingFluids tick & RandomTick skip"),
             new EcosystemDef("invasiveopts", "InvasiveOpts", "0 collisions"),
             new EcosystemDef("myuniversaltweaks", "MyUniversalTweaks", "Disjoint HBM hooks; RadiationTakeover checked in diag"),
             new EcosystemDef("adaptive_performance_tweaks", "Adaptive Performance Tweaks", "0 collisions"),
@@ -89,23 +119,33 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
     );
 
     static {
-        registerCore("core.CoreLevelChunkSyncMixin", null);
-        registerCore("core.PathFinderMixin", TickRustModuleId.CORE_ASTAR_PATHFINDING);
-        registerCore("core.LivingEntityPushMixin", TickRustModuleId.CORE_ENTITY_SPATIAL_PUSH);
-        registerCore("core.NearestLivingEntitySensorMixin", TickRustModuleId.CORE_ENTITY_SPATIAL_PUSH);
-        registerCore("core.ItemEntityMergeMixin", TickRustModuleId.CORE_ITEM_XP_MERGE);
-        registerCore("core.ExperienceOrbMergeMixin", TickRustModuleId.CORE_ITEM_XP_MERGE, "clumps");
-        registerCore("core.SensingMixin", TickRustModuleId.CORE_SYMMETRIC_LOS);
-        registerCore("core.LivingEntityLosMixin", TickRustModuleId.CORE_SYMMETRIC_LOS);
-        registerCore("core.ChunkMapTrackerMixin", TickRustModuleId.CORE_TRACKER_DIFF);
-        registerCore("core.ServerEntityCoalesceMixin", TickRustModuleId.CORE_TRACKER_DIFF);
-        registerCore("core.LevelTickBlockEntitiesClusterMixin", TickRustModuleId.CORE_CHUNK_CLUSTER_BE);
-        registerCore("core.CoreBlockEntityProfilerMixin", TickRustModuleId.CORE_CHUNK_CLUSTER_BE);
-        registerCore("core.ExplosionDdaMixin", TickRustModuleId.CORE_EXPLOSION_DDA);
-        registerCore("core.CollectingNeighborUpdaterMixin", TickRustModuleId.CORE_NEIGHBOR_COALESCER);
-        registerCore("core.PotentialCalculatorMixin", TickRustModuleId.CORE_POTENTIAL_SIMD);
-        registerCore("core.GovernorBlockEntityMixin", TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR);
-        registerCore("core.GovernorEntityMixin", TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR);
+        registerCoreGroup("core.CoreLevelChunkSyncMixin", VOXEL_SYNC_CONSUMERS, NO_MODS, null);
+        registerCore("core.PathFinderMixin", TickRustModuleId.CORE_ASTAR_PATHFINDING, NO_MODS, "mixin.ai.pathing");
+        registerCore("core.PathNavigationMemoMixin", TickRustModuleId.CORE_ASTAR_PATHFINDING, NO_MODS, "mixin.ai.pathing");
+        registerCoreGroup("core.ServerLevelEntityManagerAccessor", SPATIAL_ENTITY_CONSUMERS, NO_MODS, null);
+        registerCoreGroup("core.EntitySectionManagerAccessor", SPATIAL_ENTITY_CONSUMERS, NO_MODS, null);
+        registerCore("core.LivingEntityPushMixin", TickRustModuleId.CORE_ENTITY_SPATIAL_PUSH, NO_MODS, "mixin.entity.collisions.unpushable_cramming");
+        registerCore("core.NearestLivingEntitySensorMixin", TickRustModuleId.CORE_ENTITY_SPATIAL_PUSH, NO_MODS, null);
+        registerCore("core.ItemEntityMergeMixin", TickRustModuleId.CORE_ITEM_XP_MERGE,
+                new String[]{"getittogetherdrops"}, "mixin.experimental.entity.item_entity_merging");
+        registerCore("core.ExperienceOrbMergeMixin", TickRustModuleId.CORE_ITEM_XP_MERGE, new String[]{"clumps"}, null);
+        registerCore("core.SensingMixin", TickRustModuleId.CORE_SYMMETRIC_LOS, NO_MODS, null);
+        registerCore("core.LivingEntityLosMixin", TickRustModuleId.CORE_SYMMETRIC_LOS,
+                new String[]{"improvedmobs"}, "mixin.world.raycast");
+        registerCore("core.ServerEntityCoalesceMixin", TickRustModuleId.CORE_TRACKER_DIFF, NO_MODS, null);
+        registerCore("core.LevelTickBlockEntitiesClusterMixin", TickRustModuleId.CORE_CHUNK_CLUSTER_BE, NO_MODS, null);
+        registerCore("core.CoreBlockEntityProfilerMixin", TickRustModuleId.CORE_CHUNK_CLUSTER_BE, NO_MODS, null);
+        registerCore("core.ExplosionDdaMixin", TickRustModuleId.CORE_EXPLOSION_DDA, NO_MODS, null);
+        registerCore("core.CollectingNeighborUpdaterMixin", TickRustModuleId.CORE_NEIGHBOR_COALESCER, NO_MODS, null);
+        registerCore("core.PotentialCalculatorMixin", TickRustModuleId.CORE_POTENTIAL_SIMD, NO_MODS, null);
+        registerCore("core.CoreChunkMapPoiPrefetchMixin", TickRustModuleId.CORE_ASYNC_POI_PREFETCH, C2ME_CHUNK_IO_MODS, null);
+        registerCore("core.CoreSectionStoragePrefetchMixin", TickRustModuleId.CORE_ASYNC_POI_PREFETCH, C2ME_CHUNK_IO_MODS, null);
+        registerCore("core.CoreNaturalSpawnerMixin", TickRustModuleId.CORE_BITMASK_SPAWNER, NO_MODS, null);
+        registerCore("core.CoreEntityBlockCollideMixin", TickRustModuleId.CORE_INLINE_BLOCK_COLLISION, NO_MODS, null);
+        registerCore("core.CoreRandomTickSkipMixin", TickRustModuleId.CORE_INLINE_BLOCK_COLLISION, new String[]{"fluidlogged"}, null);
+        registerCore("core.CoreLevelProfilerFastPathMixin", TickRustModuleId.CORE_PROFILER_FASTPATH, NO_MODS, "mixin.profiler");
+        registerCore("core.GovernorBlockEntityMixin", TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR, NO_MODS, null);
+        registerCore("core.GovernorEntityMixin", TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR, NO_MODS, null);
 
         registerCompat("compat.hbm.TileEntityLoadedBaseMixin", TickRustModuleId.HBM_IDLE_SYNC_AND_PACK,
                 "com.hbm.tileentity.TileEntityLoadedBase", "hbm", null, null);
@@ -181,8 +221,6 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
                 "com.adonis.fluid.handler.FluidContactEffectHandler", "fluid", null, null);
         registerCompat("compat.create.AirCurrentMixin", TickRustModuleId.COMPAT_CREATE,
                 "com.simibubi.create.content.kinetics.fan.AirCurrent", "create", null, null);
-        registerCompat("compat.create.ChuteBlockEntityMixin", TickRustModuleId.COMPAT_CREATE,
-                "com.simibubi.create.content.logistics.chute.ChuteBlockEntity", "create", null, null);
         registerCompat("compat.create.ContinuousObbColliderMixin", TickRustModuleId.COMPAT_CREATE,
                 "com.simibubi.create.foundation.collision.ContinuousOBBCollider", "create", null, null);
         registerCompat("compat.create.OxidationPropertiesMixin", TickRustModuleId.COMPAT_CREATE,
@@ -242,14 +280,15 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
                 "com.github.alexthe666.rats.server.entity.ai.goal.harvest.BaseRatHarvestGoal", "rats", null, null);
         registerCompat("compat.mobs.BioForgeNaturalRuleMixin", TickRustModuleId.COMPAT_BIOFORGE,
                 "net.jenkimods.bioforge.infection.natural.NaturalInfectionManager", "bioforge", null, null);
-        registerCompat("compat.mobs.VillagerGuardDutyMixin", TickRustModuleId.COMPAT_VILLAGER_GUARD_GUNNERS,
-                "com.gamergaming.villagerguardgunners.ai.GuardAutomaticDutyMovementGoal", "villagerguardgunners", null, null);
         registerCompat("compat.mobs.MowziesServerEventMixin", TickRustModuleId.COMPAT_MISC_IDLE_GUARDS,
                 "com.bobmowzie.mowziesmobs.server.ServerEventHandler", "mowziesmobs", null, null);
         registerCompat("compat.mobs.DivineRpgTickerMixin", TickRustModuleId.COMPAT_MISC_IDLE_GUARDS,
                 "divinerpg.events.Ticker", "divinerpg", null, null);
         registerCompat("compat.mobs.RagdollImpactMixin", TickRustModuleId.COMPAT_MISC_IDLE_GUARDS,
                 "dev.leo.ragdollreactions.physics.MobImpactReactionHandler", "ragdoll_reactions", null, null);
+
+        registerCompat("compat.ecosystem.DoesPotatoTickClaimCacheMixin", TickRustModuleId.COMPAT_DOESPOTATOTICK,
+                "me.kall.doespotatotick.integration.ClaimManager", "doespotatotick", null, null);
 
         registerCompat("compat.industrial.MekanismHeatNetworkMixin", TickRustModuleId.COMPAT_MEKANISM,
                 "mekanism.common.content.network.HeatNetwork", "mekanism", null, null);
@@ -265,12 +304,28 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
                 "com.nred.nuclearcraft.multiblock.hx.HeatExchangerLogic", "nuclearcraftneohaul", null, null);
     }
 
-    private static void registerCore(String suffix, TickRustModuleId module) {
-        MIXIN_RULES.put(MIXIN_PREFIX + suffix, new Rule(module, null, null, null, null));
+    private static void registerCore(
+            String suffix,
+            TickRustModuleId module,
+            String[] standDownMods,
+            String lithiumRule
+    ) {
+        MIXIN_RULES.put(
+                MIXIN_PREFIX + suffix,
+                new Rule(module, null, null, null, standDownMods, lithiumRule, null)
+        );
     }
 
-    private static void registerCore(String suffix, TickRustModuleId module, String standDownIfModLoaded) {
-        MIXIN_RULES.put(MIXIN_PREFIX + suffix, new Rule(module, null, null, standDownIfModLoaded, null));
+    private static void registerCoreGroup(
+            String suffix,
+            TickRustModuleId[] anyEnabledModules,
+            String[] standDownMods,
+            String lithiumRule
+    ) {
+        MIXIN_RULES.put(
+                MIXIN_PREFIX + suffix,
+                new Rule(null, anyEnabledModules, null, null, standDownMods, lithiumRule, null)
+        );
     }
 
     private static void registerCompat(
@@ -281,9 +336,10 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
             String standDownIfModLoaded,
             String standDownIfClassExists
     ) {
+        String[] standDowns = standDownIfModLoaded == null ? NO_MODS : new String[]{standDownIfModLoaded};
         MIXIN_RULES.put(
                 MIXIN_PREFIX + suffix,
-                new Rule(module, requiredTargetClass, requiredModId, standDownIfModLoaded, standDownIfClassExists)
+                new Rule(module, null, requiredTargetClass, requiredModId, standDowns, null, standDownIfClassExists)
         );
     }
 
@@ -310,68 +366,93 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
         TickRustStartupConfig cfg = TickRustStartupConfig.get();
         boolean logDebug = cfg.getLogLevel() != TickRustLogLevel.NORMAL;
         Rule rule = MIXIN_RULES.get(mixinClassName);
-        String shortName = shortenMixinName(mixinClassName);
-        if (!cfg.isMasterEnabled()) {
-            recordReport(mixinClassName, new MixinReport(
-                    shortName, rule == null ? null : rule.module(), rule == null ? null : rule.requiredModId(),
-                    MixinDecision.DISABLED_STARTUP, "master disabled"));
-            return false;
-        }
-        if (rule == null) {
-            recordReport(mixinClassName, new MixinReport(shortName, null, null, MixinDecision.APPLIED, ""));
+        MixinReport report = evaluateRule(
+                mixinClassName,
+                rule,
+                cfg,
+                TickRustMixinPlugin::isModPresentEarly,
+                TickRustMixinPlugin::classResourceExists,
+                ruleName -> LithiumCompatProbe.isRuleEnabled(ruleName, isModPresentEarly("lithium"))
+        );
+        recordReport(mixinClassName, report);
+        if (report.decision() == MixinDecision.APPLIED) {
+            if (cfg.getLogLevel() == TickRustLogLevel.VERBOSE) {
+                LOGGER.info("[TickRust] Mixin {} applied -> {}.", report.mixinName(), targetClassName);
+            }
             return true;
         }
+        if (logDebug && report.decision() != MixinDecision.MISSING_MOD) {
+            LOGGER.info("[TickRust] Mixin {} {} ({}).", report.mixinName(), report.decision(), report.detail());
+        }
+        return false;
+    }
+
+    private static MixinReport evaluateRule(
+            String mixinClassName,
+            Rule rule,
+            TickRustStartupConfig cfg,
+            Predicate<String> modPresent,
+            Predicate<String> classPresent,
+            Predicate<String> lithiumRuleEnabled
+    ) {
+        String shortName = shortenMixinName(mixinClassName);
+        if (!cfg.isMasterEnabled()) {
+            return new MixinReport(
+                    shortName, rule == null ? null : rule.module(), rule == null ? null : rule.requiredModId(),
+                    MixinDecision.DISABLED_STARTUP, "master disabled");
+        }
+        if (rule == null) {
+            return new MixinReport(shortName, null, null, MixinDecision.APPLIED, "");
+        }
         if (rule.module() != null && !cfg.isModuleMixinEnabled(rule.module())) {
-            recordReport(mixinClassName, new MixinReport(
+            return new MixinReport(
                     shortName, rule.module(), rule.requiredModId(),
-                    MixinDecision.DISABLED_STARTUP, "disabled in tickrust-startup.toml"));
-            if (logDebug) {
-                LOGGER.info("[TickRust] Mixin {} skipped (startup disabled: {}).", shortName, rule.module().key());
+                    MixinDecision.DISABLED_STARTUP, "disabled in tickrust-startup.toml");
+        }
+        if (rule.anyEnabledModules() != null && rule.anyEnabledModules().length > 0) {
+            boolean anyOn = false;
+            for (TickRustModuleId candidate : rule.anyEnabledModules()) {
+                if (cfg.isModuleMixinEnabled(candidate)) {
+                    anyOn = true;
+                    break;
+                }
             }
-            return false;
-        }
-        if (rule.requiredModId() != null && !isModPresentEarly(rule.requiredModId())) {
-            recordReport(mixinClassName, new MixinReport(
-                    shortName, rule.module(), rule.requiredModId(),
-                    MixinDecision.MISSING_MOD, "mod not loaded: " + rule.requiredModId()));
-            return false;
-        }
-        if (rule.standDownIfModLoaded() != null && isModPresentEarly(rule.standDownIfModLoaded())) {
-            String detail = "stood down for " + rule.standDownIfModLoaded();
-            recordReport(mixinClassName, new MixinReport(
-                    shortName, rule.module(), rule.requiredModId(),
-                    MixinDecision.STOOD_DOWN, detail));
-            if (logDebug) {
-                LOGGER.info("[TickRust] Mixin {} stood down ({}).", shortName, detail);
+            if (!anyOn) {
+                return new MixinReport(
+                        shortName, null, null,
+                        MixinDecision.DISABLED_STARTUP, "all dependent consumers disabled in tickrust-startup.toml");
             }
-            return false;
         }
-        if (rule.standDownIfClassExists() != null && classResourceExists(rule.standDownIfClassExists())) {
-            String detail = "stood down for class " + rule.standDownIfClassExists();
-            recordReport(mixinClassName, new MixinReport(
+        if (rule.requiredModId() != null && !modPresent.test(rule.requiredModId())) {
+            return new MixinReport(
                     shortName, rule.module(), rule.requiredModId(),
-                    MixinDecision.STOOD_DOWN, detail));
-            if (logDebug) {
-                LOGGER.info("[TickRust] Mixin {} stood down ({}).", shortName, detail);
-            }
-            return false;
+                    MixinDecision.MISSING_MOD, "mod not loaded: " + rule.requiredModId());
         }
-        if (rule.requiredTargetClass() != null && !classResourceExists(rule.requiredTargetClass())) {
-            recordReport(mixinClassName, new MixinReport(
+        if (rule.standDownIfModsLoaded() != null) {
+            for (String mod : rule.standDownIfModsLoaded()) {
+                if (modPresent.test(mod)) {
+                    return new MixinReport(
+                            shortName, rule.module(), rule.requiredModId(),
+                            MixinDecision.STOOD_DOWN, "stood down for " + mod);
+                }
+            }
+        }
+        if (rule.lithiumStandDownRule() != null && lithiumRuleEnabled.test(rule.lithiumStandDownRule())) {
+            return new MixinReport(
                     shortName, rule.module(), rule.requiredModId(),
-                    MixinDecision.MISSING_MOD, "target class absent"));
-            if (logDebug) {
-                LOGGER.info("[TickRust] Mixin {} skipped (target class absent: {}).", shortName, rule.requiredTargetClass());
-            }
-            return false;
+                    MixinDecision.STOOD_DOWN, "stood down for lithium (" + rule.lithiumStandDownRule() + ")");
         }
-        recordReport(mixinClassName, new MixinReport(
-                shortName, rule.module(), rule.requiredModId(),
-                MixinDecision.APPLIED, ""));
-        if (cfg.getLogLevel() == TickRustLogLevel.VERBOSE) {
-            LOGGER.info("[TickRust] Mixin {} applied -> {}.", shortName, targetClassName);
+        if (rule.standDownIfClassExists() != null && classPresent.test(rule.standDownIfClassExists())) {
+            return new MixinReport(
+                    shortName, rule.module(), rule.requiredModId(),
+                    MixinDecision.STOOD_DOWN, "stood down for class " + rule.standDownIfClassExists());
         }
-        return true;
+        if (rule.requiredTargetClass() != null && !classPresent.test(rule.requiredTargetClass())) {
+            return new MixinReport(
+                    shortName, rule.module(), rule.requiredModId(),
+                    MixinDecision.MISSING_MOD, "target class absent");
+        }
+        return new MixinReport(shortName, rule.module(), rule.requiredModId(), MixinDecision.APPLIED, "");
     }
 
     private static void recordReport(String fullClassName, MixinReport report) {
@@ -400,24 +481,14 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
         TickRustStartupConfig cfg = TickRustStartupConfig.get();
         List<MixinReport> fallback = new ArrayList<>(MIXIN_RULES.size());
         for (Map.Entry<String, Rule> entry : MIXIN_RULES.entrySet()) {
-            Rule r = entry.getValue();
-            String shortName = shortenMixinName(entry.getKey());
-            if (!cfg.isMasterEnabled()) {
-                fallback.add(new MixinReport(shortName, r.module(), r.requiredModId(),
-                        MixinDecision.DISABLED_STARTUP, "master disabled"));
-            } else if (r.module() != null && !cfg.isModuleMixinEnabled(r.module())) {
-                fallback.add(new MixinReport(shortName, r.module(), r.requiredModId(),
-                        MixinDecision.DISABLED_STARTUP, "disabled in tickrust-startup.toml"));
-            } else if (r.requiredModId() != null && !isModPresentEarly(r.requiredModId())) {
-                fallback.add(new MixinReport(shortName, r.module(), r.requiredModId(),
-                        MixinDecision.MISSING_MOD, "mod not loaded: " + r.requiredModId()));
-            } else if (r.standDownIfModLoaded() != null && isModPresentEarly(r.standDownIfModLoaded())) {
-                fallback.add(new MixinReport(shortName, r.module(), r.requiredModId(),
-                        MixinDecision.STOOD_DOWN, "stood down for " + r.standDownIfModLoaded()));
-            } else {
-                fallback.add(new MixinReport(shortName, r.module(), r.requiredModId(),
-                        MixinDecision.APPLIED, ""));
-            }
+            fallback.add(evaluateRule(
+                    entry.getKey(),
+                    entry.getValue(),
+                    cfg,
+                    TickRustMixinPlugin::isModPresentEarly,
+                    TickRustMixinPlugin::classResourceExists,
+                    ruleName -> LithiumCompatProbe.isRuleEnabled(ruleName, isModPresentEarly("lithium"))
+            ));
         }
         return Collections.unmodifiableList(fallback);
     }
@@ -528,32 +599,35 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
             Set<String> presentMods,
             Set<String> presentClasses
     ) {
-        if (!cfg.isMasterEnabled()) {
-            return false;
-        }
-        Rule rule = MIXIN_RULES.get(mixinClassName);
-        if (rule == null) {
-            return true;
-        }
-        if (rule.module() != null && !cfg.isModuleMixinEnabled(rule.module())) {
-            return false;
-        }
-        if (rule.requiredModId() != null && !presentMods.contains(rule.requiredModId())) {
-            return false;
-        }
-        if (rule.standDownIfModLoaded() != null && presentMods.contains(rule.standDownIfModLoaded())) {
-            return false;
-        }
-        if (rule.standDownIfClassExists() != null && presentClasses.contains(rule.standDownIfClassExists())) {
-            return false;
-        }
-        if (rule.requiredTargetClass() != null && !presentClasses.contains(rule.requiredTargetClass())) {
-            return false;
-        }
-        return true;
+        return evaluateRuleForTest(
+                mixinClassName,
+                cfg,
+                presentMods,
+                presentClasses,
+                rule -> LithiumCompatProbe.isRuleEnabled(rule, presentMods.contains("lithium"))
+        );
     }
 
-    private static boolean isModPresentEarly(String modId) {
+    public static boolean evaluateRuleForTest(
+            String mixinClassName,
+            TickRustStartupConfig cfg,
+            Set<String> presentMods,
+            Set<String> presentClasses,
+            Predicate<String> lithiumRuleEnabled
+    ) {
+        Rule rule = MIXIN_RULES.get(mixinClassName);
+        MixinReport report = evaluateRule(
+                mixinClassName,
+                rule,
+                cfg,
+                presentMods::contains,
+                presentClasses::contains,
+                lithiumRuleEnabled
+        );
+        return report.decision() == MixinDecision.APPLIED;
+    }
+
+    static boolean isModPresentEarly(String modId) {
         try {
             Class<?> loadingModList = Class.forName("net.neoforged.fml.loading.LoadingModList");
             Object instance = loadingModList.getMethod("get").invoke(null);

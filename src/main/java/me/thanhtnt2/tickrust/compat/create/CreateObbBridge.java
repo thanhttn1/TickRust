@@ -75,6 +75,19 @@ public final class CreateObbBridge {
         return MethodHandles.lookup().unreflectGetter(f);
     }
 
+    private static boolean allFinite(double a, double b, double c) {
+        return Double.isFinite(a) && Double.isFinite(b) && Double.isFinite(c);
+    }
+
+    private static boolean arrayFinite(double[] arr, int count) {
+        for (int i = 0; i < count; i++) {
+            if (!Double.isFinite(arr[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static ContinuousOBBCollider.CollisionResponse tryCollideManyRust(
             CollisionList inList,
             CollisionList outList,
@@ -88,7 +101,8 @@ public final class CreateObbBridge {
                 || inList == null
                 || outList == null
                 || obb == null
-                || motion == null) {
+                || motion == null
+                || !Float.isFinite(maxUpStep)) {
             return null;
         }
         int count = inList.size;
@@ -123,6 +137,21 @@ public final class CreateObbBridge {
             m21 = (double) M21.invokeExact(rot);
             m22 = (double) M22.invokeExact(rot);
         } catch (Throwable t) {
+            return null;
+        }
+
+        if (!allFinite(center.x, center.y, center.z)
+                || !allFinite(extents.x, extents.y, extents.z)
+                || !allFinite(motion.x, motion.y, motion.z)
+                || !allFinite(m00, m01, m02)
+                || !allFinite(m10, m11, m12)
+                || !allFinite(m20, m21, m22)
+                || !arrayFinite(inList.centerX, count)
+                || !arrayFinite(inList.centerY, count)
+                || !arrayFinite(inList.centerZ, count)
+                || !arrayFinite(inList.extentsX, count)
+                || !arrayFinite(inList.extentsY, count)
+                || !arrayFinite(inList.extentsZ, count)) {
             return null;
         }
 
@@ -175,13 +204,26 @@ public final class CreateObbBridge {
                 return resp;
             }
             if (rc == 1) {
+                double rx = out.getDouble(8);
+                double ry = out.getDouble(16);
+                double rz = out.getDouble(24);
+                double nx = out.getDouble(32);
+                double ny = out.getDouble(40);
+                double nz = out.getDouble(48);
+                double lx = out.getDouble(56);
+                double ly = out.getDouble(64);
+                double lz = out.getDouble(72);
+                double tr = out.getDouble(80);
+                if (!allFinite(rx, ry, rz) || !allFinite(nx, ny, nz) || !allFinite(lx, ly, lz) || !Double.isFinite(tr)) {
+                    return null;
+                }
                 outList.size = 0;
                 ContinuousOBBCollider.CollisionResponse resp = new ContinuousOBBCollider.CollisionResponse();
                 resp.surfaceCollision = out.getInt(0) != 0;
-                resp.collisionResponse = new Vec3(out.getDouble(8), out.getDouble(16), out.getDouble(24));
-                resp.normal = new Vec3(out.getDouble(32), out.getDouble(40), out.getDouble(48));
-                resp.location = new Vec3(out.getDouble(56), out.getDouble(64), out.getDouble(72));
-                resp.temporalResponse = out.getDouble(80);
+                resp.collisionResponse = new Vec3(rx, ry, rz);
+                resp.normal = new Vec3(nx, ny, nz);
+                resp.location = new Vec3(lx, ly, lz);
+                resp.temporalResponse = tr;
                 return resp;
             }
             return null;

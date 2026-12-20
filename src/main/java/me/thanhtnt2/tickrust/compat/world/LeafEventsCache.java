@@ -32,9 +32,11 @@ public final class LeafEventsCache {
     private static final Predicate<BlockState> TAG_LEAVES_PRED = bs -> bs.is(BlockTags.LEAVES);
     private static final Predicate<BlockState> HARVESTER_EXTRA_PRED = LeafEventsCache::isHarvesterExtraLeaf;
 
+    private record LastLeafSlot(WeakReference<ServerLevel> levelRef, Long2ByteOpenHashMap map) {
+    }
+
     private static final Map<ServerLevel, Long2ByteOpenHashMap> LEVEL_SECTIONS = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastLevelRef;
-    private static Long2ByteOpenHashMap lastMap;
+    private static volatile LastLeafSlot lastSlot;
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_LEAF_EVENTS, LeafEventsCache::clearAll);
@@ -51,8 +53,7 @@ public final class LeafEventsCache {
     public static void clearAll() {
         synchronized (LEVEL_SECTIONS) {
             LEVEL_SECTIONS.clear();
-            lastLevelRef = null;
-            lastMap = null;
+            lastSlot = null;
         }
     }
 
@@ -62,10 +63,9 @@ public final class LeafEventsCache {
         }
         synchronized (LEVEL_SECTIONS) {
             LEVEL_SECTIONS.remove(level);
-            WeakReference<ServerLevel> ref = lastLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastLevelRef = null;
-                lastMap = null;
+            LastLeafSlot slot = lastSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastSlot = null;
             }
         }
     }
@@ -205,27 +205,23 @@ public final class LeafEventsCache {
     }
 
     private static Long2ByteOpenHashMap getMapIfPresent(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            return lastMap;
+        LastLeafSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (LEVEL_SECTIONS) {
             Long2ByteOpenHashMap map = LEVEL_SECTIONS.get(level);
             if (map != null) {
-                lastLevelRef = new WeakReference<>(level);
-                lastMap = map;
+                lastSlot = new LastLeafSlot(new WeakReference<>(level), map);
             }
             return map;
         }
     }
 
     private static Long2ByteOpenHashMap getOrCreateMap(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            Long2ByteOpenHashMap m = lastMap;
-            if (m != null) {
-                return m;
-            }
+        LastLeafSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (LEVEL_SECTIONS) {
             Long2ByteOpenHashMap map = LEVEL_SECTIONS.get(level);
@@ -234,8 +230,7 @@ public final class LeafEventsCache {
                 map.defaultReturnValue((byte) 0);
                 LEVEL_SECTIONS.put(level, map);
             }
-            lastLevelRef = new WeakReference<>(level);
-            lastMap = map;
+            lastSlot = new LastLeafSlot(new WeakReference<>(level), map);
             return map;
         }
     }

@@ -73,6 +73,10 @@ final class SableCompatSupport {
         return Sable.HELPER.getTrackingSubLevel(entity) == null;
     }
 
+    static boolean isNotTrackingSubLevel(Entity entity) {
+        return entity != null && Sable.HELPER.getTrackingSubLevel(entity) == null;
+    }
+
     static boolean isIdenticalLiquidCollider(BlockState oldState, BlockState newState) {
         if (oldState == newState) {
             return true;

@@ -3,6 +3,7 @@ package me.thanhtnt2.tickrust.compat.sable;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.core.SectionPos;
@@ -28,6 +29,8 @@ public final class SableIdleCaches {
     private static volatile Runnable liquidCacheClearer;
 
     static {
+        TickRust.registerTagsUpdatedHook(SableIdleCaches::clearCaches);
+        TickRust.registerUnloadHook(SableIdleCaches::clearAll);
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_SABLE, SableIdleCaches::clearCaches);
     }
 
@@ -143,6 +146,10 @@ public final class SableIdleCaches {
 
     public static boolean hasNoSubLevelsAndNotTracking(Entity entity) {
         return SableCompatSupport.hasNoSubLevelsAndNotTracking(entity);
+    }
+
+    public static boolean isNotTrackingSubLevel(Entity entity) {
+        return SableCompatSupport.isNotTrackingSubLevel(entity);
     }
 
     public static boolean isRagdollRecoveryAbsent(LivingEntity entity) {

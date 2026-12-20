@@ -25,7 +25,7 @@ public abstract class NearestLivingEntitySensorMixin<T extends LivingEntity> {
     @Shadow
     protected abstract int radiusY();
 
-    @Inject(method = "doTick", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "doTick", at = @At("HEAD"), cancellable = true, require = 1)
     private void tickrust$fastNearestLiving(ServerLevel level, T entity, CallbackInfo ci) {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_ENTITY_SPATIAL_PUSH)) {
             return;

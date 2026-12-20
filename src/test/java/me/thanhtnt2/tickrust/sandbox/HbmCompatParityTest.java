@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.BitSet;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,6 +24,7 @@ class HbmCompatParityTest {
     static void init() {
         RuntimeFlags.resetToDefaults();
         assertEquals(NativeStatus.ACTIVE, NativeBridgeLoader.init());
+        assertEquals(2, TickRustNative.nativeAbiVersion());
     }
 
     @AfterEach
@@ -32,7 +35,7 @@ class HbmCompatParityTest {
     }
 
     @Test
-    void hbmRadiationWorldCleanNoOpWallIsolationDiffusionAndCleanup() {
+    void hbmRadiationWorldCleanNoOpWallIsolationPocketExportDirtyDrainAndCleanup() {
         long h = TickRustNative.nativeHbmRadCreateWorld();
         assertTrue(h > 0);
 
@@ -62,107 +65,212 @@ class HbmCompatParityTest {
 
             int active = TickRustNative.nativeHbmRadStepTick(h, 0.9997, 0.5, 1e-5, 200_000.0, -4, 19);
             assertTrue(active >= 2);
-            assertTrue(TickRustNative.nativeHbmRadGet(h, -1, 66, 2) > 0.0, "Open neighbor chunk must receive rad");
+            double neighborRad = TickRustNative.nativeHbmRadGet(h, -1, 66, 2);
+            assertTrue(neighborRad > 0.0, "Open neighbor chunk must receive rad");
             assertEquals(0.0, TickRustNative.nativeHbmRadGet(h, 12, 66, 2), 1e-9, "Wall must block rad");
 
             int chunks = TickRustNative.nativeHbmRadExportChunkMaxima(h, outL.buffer(), 4096);
             assertTrue(chunks >= 2);
             int secs = TickRustNative.nativeHbmRadExportActiveSections(h, outL.buffer(), 4096);
             assertTrue(secs >= 2);
+
+            // Export pockets (all + chunk-filtered) and verify values match nativeHbmRadGet
+            int allPockets = TickRustNative.nativeHbmRadExportPockets(h, 0, 0, 0, outL.buffer(), 4096);
+            assertTrue(allPockets >= 2);
+            double sumExported = 0.0;
+            for (int i = 0; i < allPockets; i++) {
+                int off = i * 24;
+                int bx = outL.buffer().getInt(off);
+                int by = outL.buffer().getInt(off + 4);
+                int bz = outL.buffer().getInt(off + 8);
+                int vol = outL.buffer().getInt(off + 12);
+                double density = outL.buffer().getDouble(off + 16);
+                assertTrue(vol > 0);
+                assertEquals(TickRustNative.nativeHbmRadGet(h, bx, by, bz), density, 1e-9);
+                sumExported += density * vol;
+            }
+            assertTrue(sumExported > 0.0);
+
+            int chunk0Pockets = TickRustNative.nativeHbmRadExportPockets(h, 1, 0, 0, outL.buffer(), 4096);
+            assertTrue(chunk0Pockets >= 1 && chunk0Pockets < allPockets);
+            for (int i = 0; i < chunk0Pockets; i++) {
+                int bx = outL.buffer().getInt(i * 24);
+                int bz = outL.buffer().getInt(i * 24 + 8);
+                assertEquals(0, bx >> 4);
+                assertEquals(0, bz >> 4);
+            }
+
+            // Mark all dirty + drain dirty sections
+            int marked = TickRustNative.nativeHbmRadMarkAllDirty(h);
+            assertTrue(marked >= 2);
+            int drained = TickRustNative.nativeHbmRadDrainDirtySections(h, outL.buffer(), 64);
+            assertEquals(marked, drained);
+            assertEquals(0, TickRustNative.nativeHbmRadDrainDirtySections(h, outL.buffer(), 64));
+
+            // O(1) cached_bytes tracking > 0 while active, 0 after clear + free
+            assertTrue(TickRustNative.nativeEstimatedOffheapBytes() > 0L);
+            assertEquals(0, TickRustNative.nativeHbmRadClear(h));
+            assertEquals(0.0, TickRustNative.nativeHbmRadGet(h, 2, 66, 2), 1e-12);
         }
 
         assertEquals(0, TickRustNative.nativeArenaFree(h));
         assertEquals(0, TickRustNative.nativeActiveHandles());
+        assertEquals(0L, TickRustNative.nativeEstimatedOffheapBytes());
     }
 
     @Test
-    void hbmWeightedShareMatchesBigIntegerBitForBitAcross10kCases() {
+    void hbmWeightedShareExactJavaMatchesBigIntegerAndPreventsShareGeTotalDupe() {
         Random rng = new Random(0x4B4_E1E7L);
         long[] edgeVals = {0L, 1L, 7L, 1_000_000L, 1_000_000_000_000L, Long.MAX_VALUE / 3, Long.MAX_VALUE};
         for (long a : edgeVals) {
             for (long s : edgeVals) {
                 for (long t : edgeVals) {
                     long cap = Long.MAX_VALUE;
-                    long expected = bigIntWeightedShare(a, s, t, cap);
+                    long expected = bigIntWeightedShareClamped(a, s, t, cap);
                     assertEquals(expected, HbmFastCaches.weightedShareExactJava(a, s, t, cap));
-                    assertEquals(expected, TickRustNative.nativeHbmWeightedShareU128(a, s, t, cap));
                 }
             }
         }
+        // Explicitly verify TR-AUD-043: share > total must NEVER return > amount (200% energy dupe fix!)
+        assertEquals(1_000L, HbmFastCaches.weightedShareExactJava(1_000L, 2_000L, 1_000L, 5_000L));
+        assertEquals(750L, HbmFastCaches.weightedShareExactJava(1_000L, 2_000L, 1_000L, 750L));
+        assertEquals(1_000L, HbmFastCaches.weightedShareExactJava(1_000L, 1_000L, 1_000L, 5_000L));
+
         for (int i = 0; i < 10_000; i++) {
             long a = Math.abs(rng.nextLong());
             long s = Math.abs(rng.nextLong());
             long t = Math.max(1L, Math.abs(rng.nextLong()));
             long cap = Math.max(1L, Math.abs(rng.nextLong()));
-            long expected = bigIntWeightedShare(a, s, t, cap);
+            long expected = bigIntWeightedShareClamped(a, s, t, cap);
             assertEquals(expected, HbmFastCaches.weightedShareExactJava(a, s, t, cap), "Java u128 mismatch at " + i);
-            assertEquals(expected, TickRustNative.nativeHbmWeightedShareU128(a, s, t, cap), "Rust u128 mismatch at " + i);
         }
     }
 
     @Test
-    void hbmDebitBatchConservesExactSum() {
-        int count = 16;
-        long totalDist = 5_000_000_000_000L;
-        long totalWeight = 0L;
-        long[] weights = new long[count];
-        long[] caps = new long[count];
-        Random rng = new Random(0xDEB17L);
-        for (int i = 0; i < count; i++) {
-            weights[i] = 100_000_000_000L + Math.abs(rng.nextLong() % 500_000_000_000L);
-            caps[i] = weights[i] * 2;
-            totalWeight += weights[i];
-        }
-        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(count * 16);
-             DirectBufferPool.Lease outL = DirectBufferPool.acquire(count * 8)) {
-            ByteBuffer in = inL.buffer();
-            ByteBuffer out = outL.buffer();
-            for (int i = 0; i < count; i++) {
-                in.putLong(i * 16, weights[i]);
-                in.putLong(i * 16 + 8, caps[i]);
-            }
-            int nextCursor = TickRustNative.nativeHbmSolveDebitBatch(count, totalDist, totalWeight, 3, in, out);
-            assertTrue(nextCursor >= 0 && nextCursor < count);
-            long sum = 0L;
-            for (int i = 0; i < count; i++) {
-                long d = out.getLong(i * 8);
-                assertTrue(d >= 0 && d <= caps[i]);
-                sum += d;
-            }
-            assertEquals(totalDist, sum, "Total distributed energy must conserve 100%");
-        }
-    }
-
-    @Test
-    void hbmNukeMk5AndRbmkHeatAndFnv1aWorkCleanly() {
-        double[] atten = HbmFastCaches.buildAttenuationTableExact(6.0f, 12);
+    void hbmNukeMk5ChunkedArenaMatchesOneShotMarchAndFnv1a() {
+        double[] atten = HbmFastCaches.buildAttenuationTableExact(6.0f, 120, 12);
         assertEquals(13, atten.length);
-        assertTrue(atten[0] > 0.0 && Double.isFinite(atten[12]));
-
-        int n = 25;
-        int inBytes = 16 + n * 8;
-        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(inBytes);
-             DirectBufferPool.Lease outL = DirectBufferPool.acquire(n * 8)) {
-            ByteBuffer in = inL.buffer();
-            ByteBuffer out = outL.buffer();
-            in.putInt(0, 5);
-            in.putInt(4, 5);
-            in.putDouble(8, 0.5);
-            for (int i = 0; i < n; i++) {
-                in.putDouble(16 + i * 8, 20.0);
-            }
-            assertEquals(0, TickRustNative.nativeHbmRbmkHeat2D(in, inBytes, out, n * 8));
-            in.putDouble(16 + 12 * 8, 900.0);
-            int changed = TickRustNative.nativeHbmRbmkHeat2D(in, inBytes, out, n * 8);
-            assertEquals(5, changed);
-            double totalAfter = 0.0;
-            for (int i = 0; i < n; i++) {
-                totalAfter += out.getDouble(i * 8);
-            }
-            assertEquals(24.0 * 20.0 + 900.0, totalAfter, 1e-6);
+        for (int dist = 0; dist <= 12; dist++) {
+            double expected = StrictMath.pow(6.0, 7.5 - (100.0 - (dist / 120.0) * 100.0) * 0.07);
+            assertEquals(expected, atten[dist], 1e-12, "Attenuation formula mismatch at dist=" + dist);
         }
 
-        byte[] sample = "TickRust HBM Continuum 1.0.8 payload".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        // Compare one-shot nativeHbmNukeMk5March vs persistent chunked nativeHbmNukeMk5Create/Upload/Step/Drain!
+        int radius = 12;
+        int strength = 200;
+        int ox = 16, oy = 16, oz = 16;
+        int minX = ox - radius, minY = oy - radius, minZ = oz - radius;
+        int sx = radius * 2 + 1, sy = radius * 2 + 1, sz = radius * 2 + 1;
+        int totalCells = sx * sy * sz;
+        int totalRays = 4096;
+        int classCount = 2;
+        int tableLen = radius + 1;
+        double[] stoneAtten = HbmFastCaches.buildAttenuationTableExact(1.5f, strength, radius);
+
+        BitSet oneShotCarved = new BitSet(totalCells);
+        int tablesOff = 64;
+        int gridOff = tablesOff + classCount * tableLen * 8;
+        int inBytes = gridOff + totalCells;
+        int outBytes = ((totalCells + 63) / 64) * 8;
+
+        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(inBytes);
+             DirectBufferPool.Lease outL = DirectBufferPool.acquire(outBytes)) {
+            ByteBuffer in = inL.buffer();
+            ByteBuffer out = outL.buffer();
+            in.putInt(0, ox);
+            in.putInt(4, oy);
+            in.putInt(8, oz);
+            in.putInt(12, strength);
+            in.putInt(16, radius);
+            in.putInt(20, minX);
+            in.putInt(24, minY);
+            in.putInt(28, minZ);
+            in.putInt(32, sx);
+            in.putInt(36, sy);
+            in.putInt(40, sz);
+            in.putInt(44, 0);
+            in.putInt(48, totalRays);
+            in.putInt(52, totalRays);
+            in.putInt(56, classCount);
+            in.putInt(60, tableLen);
+            for (int i = 0; i < tableLen; i++) {
+                in.putDouble(tablesOff + i * 8, 0.0);
+                in.putDouble(tablesOff + tableLen * 8 + i * 8, stoneAtten[i]);
+            }
+            for (int ly = 0; ly < sy; ly++) {
+                int wy = minY + ly;
+                for (int lz = 0; lz < sz; lz++) {
+                    for (int lx = 0; lx < sx; lx++) {
+                        int idx = lx + sx * lz + (sx * sz) * ly;
+                        byte cls = (wy == minY) ? (byte) 255 : (wy <= 17 ? (byte) 1 : (byte) 0);
+                        in.put(gridOff + idx, cls);
+                    }
+                }
+            }
+            int carved = TickRustNative.nativeHbmNukeMk5March(in, inBytes, out, outBytes);
+            assertTrue(carved > 100);
+            for (int i = 0; i < totalCells; i++) {
+                long word = out.getLong((i >>> 6) * 8);
+                if ((word & (1L << (i & 63))) != 0L) {
+                    oneShotCarved.set(i);
+                }
+            }
+            assertEquals(carved, oneShotCarved.cardinality());
+        }
+
+        // Now run persistent chunked MK5 arena over the exact same world
+        long mk5Handle = TickRustNative.nativeHbmNukeMk5Create(
+                ox, oy, oz, strength, radius, minX, minY, minZ, sx, sy, sz, totalRays, 0, tableLen, null
+        );
+        assertTrue(mk5Handle > 0L);
+        try (DirectBufferPool.Lease tblL = DirectBufferPool.acquire(classCount * tableLen * 8);
+             DirectBufferPool.Lease chunkL = DirectBufferPool.acquire(16 * sy * 16);
+             DirectBufferPool.Lease drainL = DirectBufferPool.acquire(2048 * 12)) {
+            ByteBuffer tbl = tblL.buffer();
+            for (int i = 0; i < tableLen; i++) {
+                tbl.putDouble(i * 8, 0.0);
+                tbl.putDouble(tableLen * 8 + i * 8, stoneAtten[i]);
+            }
+            assertTrue(TickRustNative.nativeHbmNukeMk5SetTables(mk5Handle, classCount, tableLen, tbl) >= 0);
+
+            int minCx = minX >> 4, maxCx = (minX + sx - 1) >> 4;
+            int minCz = minZ >> 4, maxCz = (minZ + sz - 1) >> 4;
+            ByteBuffer cb = chunkL.buffer();
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                for (int cx = minCx; cx <= maxCx; cx++) {
+                    for (int ly = 0; ly < sy; ly++) {
+                        int wy = minY + ly;
+                        byte cls = (wy == minY) ? (byte) 255 : (wy <= 17 ? (byte) 1 : (byte) 0);
+                        int yOff = ly * 256;
+                        for (int i = 0; i < 256; i++) {
+                            cb.put(yOff + i, cls);
+                        }
+                    }
+                    assertTrue(TickRustNative.nativeHbmNukeMk5UploadChunk(mk5Handle, cx, cz, minY, sy, cb) >= 0);
+                }
+            }
+            int step1 = TickRustNative.nativeHbmNukeMk5StepRays(mk5Handle, 0, totalRays / 2);
+            int step2 = TickRustNative.nativeHbmNukeMk5StepRays(mk5Handle, totalRays / 2, totalRays - totalRays / 2);
+            assertTrue(step1 >= 0 && step2 >= 0);
+
+            BitSet chunkedCarved = new BitSet(totalCells);
+            while (true) {
+                int drained = TickRustNative.nativeHbmNukeMk5DrainCarved(mk5Handle, 2048, drainL.buffer());
+                assertTrue(drained >= 0);
+                if (drained == 0) break;
+                for (int i = 0; i < drained; i++) {
+                    int wx = drainL.buffer().getInt(i * 12);
+                    int wy = drainL.buffer().getInt(i * 12 + 4);
+                    int wz = drainL.buffer().getInt(i * 12 + 8);
+                    int lx = wx - minX, ly = wy - minY, lz = wz - minZ;
+                    chunkedCarved.set(lx + sx * lz + (sx * sz) * ly);
+                }
+            }
+            assertEquals(oneShotCarved, chunkedCarved, "Chunked persistent MK5 arena must carve bit-exact same blocks as one-shot march");
+        }
+        assertEquals(0, TickRustNative.nativeArenaFree(mk5Handle));
+
+        byte[] sample = "TickRust HBM Continuum 1.0.8 payload".getBytes(StandardCharsets.UTF_8);
         var buf = Unpooled.wrappedBuffer(sample);
         long refHash = 0xcbf29ce484222325L;
         for (byte b : sample) {
@@ -173,9 +281,12 @@ class HbmCompatParityTest {
         buf.release();
     }
 
-    private static long bigIntWeightedShare(long amount, long share, long total, long cap) {
+    private static long bigIntWeightedShareClamped(long amount, long share, long total, long cap) {
         if (amount <= 0L || share <= 0L || total <= 0L || cap <= 0L) {
             return 0L;
+        }
+        if (share >= total) {
+            return Math.min(amount, cap);
         }
         BigInteger q = BigInteger.valueOf(amount)
                 .multiply(BigInteger.valueOf(share))

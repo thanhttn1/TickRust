@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:25:42.128Z" hostname="DESKTOP-HR0UAJU" time="0.057">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T19:52:49.158Z" hostname="DESKTOP-HR0UAJU" time="0.041">
   <properties/>
-  <testcase name="explosionDdaMatchesJavaBitForBit()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.021"/>
-  <testcase name="trackerDiffMatchesJavaBitForBit()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.004"/>
-  <testcase name="spatialPushMatchesJavaReferenceExactly()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.013"/>
-  <testcase name="potentialSimdAndTelemetryWorkAndCleanUp()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.006"/>
-  <testcase name="astarFindsValidRouteAndMatchesGoalAcrossSeeds()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.009"/>
+  <testcase name="bitAStarFindsValidLegalRoutesAcrossRandomPillarMazes()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.01"/>
+  <testcase name="spatialPushMatchesIndependentVanillaEntityPushFormula()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.009"/>
+  <testcase name="explosionDdaAvx2MatchesIndependentVanilla1352RayAlgorithm()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.011"/>
+  <testcase name="potentialSoaAvx2MatchesDirectCoulombSumAndPureJavaHdrCleansUp()" classname="me.thanhtnt2.tickrust.sandbox.CoreKernelsParityTest" time="0.008"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

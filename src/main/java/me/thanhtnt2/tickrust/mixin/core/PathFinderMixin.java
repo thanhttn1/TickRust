@@ -31,7 +31,8 @@ public abstract class PathFinderMixin {
     @Inject(
             method = "findPath(Lnet/minecraft/world/level/PathNavigationRegion;Lnet/minecraft/world/entity/Mob;Ljava/util/Set;FIF)Lnet/minecraft/world/level/pathfinder/Path;",
             at = @At("HEAD"),
-            cancellable = true
+            cancellable = true,
+            require = 1
     )
     private void tickrust$fastGridAStar(
             PathNavigationRegion region,

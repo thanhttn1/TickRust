@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:25:43.209Z" hostname="DESKTOP-HR0UAJU" time="0.04">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-19T19:52:49.366Z" hostname="DESKTOP-HR0UAJU" time="0.046">
   <properties/>
-  <testcase name="hbmDebitBatchConservesExactSum()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.001"/>
-  <testcase name="hbmWeightedShareMatchesBigIntegerBitForBitAcross10kCases()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.033"/>
-  <testcase name="hbmNukeMk5AndRbmkHeatAndFnv1aWorkCleanly()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.002"/>
-  <testcase name="hbmRadiationWorldCleanNoOpWallIsolationDiffusionAndCleanup()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.001"/>
+  <testcase name="hbmNukeMk5ChunkedArenaMatchesOneShotMarchAndFnv1a()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.011"/>
+  <testcase name="hbmWeightedShareExactJavaMatchesBigIntegerAndPreventsShareGeTotalDupe()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.032"/>
+  <testcase name="hbmRadiationWorldCleanNoOpWallIsolationPocketExportDirtyDrainAndCleanup()" classname="me.thanhtnt2.tickrust.sandbox.HbmCompatParityTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

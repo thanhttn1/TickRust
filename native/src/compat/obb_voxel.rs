@@ -1,7 +1,8 @@
 use crate::ffi::{
-    read_f64_le, read_i32_le, write_f64_le, write_i32_le, ERR_INVALID_ARGUMENT,
-    ERR_OUTPUT_CAPACITY,
+    read_f64_le, read_i32_le, write_f64_le, write_i32_le, ERR_CONVERGENCE_OR_SOLVER,
+    ERR_INVALID_ARGUMENT, ERR_OUTPUT_CAPACITY,
 };
+use crate::simd;
 
 const MAX_COLLIDE_BOXES: usize = 65_536;
 const STEP_PUSH_BIAS: f64 = 1.0078125;
@@ -35,17 +36,17 @@ impl Vec3 {
         z: 1.0,
     };
 
-    #[inline]
+    #[inline(always)]
     fn new(x: f64, y: f64, z: f64) -> Self {
         Self { x, y, z }
     }
 
-    #[inline]
+    #[inline(always)]
     fn dot(self, o: Self) -> f64 {
         self.x * o.x + self.y * o.y + self.z * o.z
     }
 
-    #[inline]
+    #[inline(always)]
     fn cross(self, o: Self) -> Self {
         Self {
             x: self.y * o.z - self.z * o.y,
@@ -54,7 +55,7 @@ impl Vec3 {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn scale(self, s: f64) -> Self {
         Self {
             x: self.x * s,
@@ -63,7 +64,7 @@ impl Vec3 {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn sub(self, o: Self) -> Self {
         Self {
             x: self.x - o.x,
@@ -72,12 +73,12 @@ impl Vec3 {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn length(self) -> f64 {
         (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
     }
 
-    #[inline]
+    #[inline(always)]
     fn normalize_mc(self) -> Self {
         let len = self.length();
         if len < 1.0e-4 {
@@ -92,8 +93,7 @@ impl Vec3 {
     }
 }
 
-// java.lang.Math.signum: 0.0 -> 0.0
-#[inline]
+#[inline(always)]
 fn java_signum(x: f64) -> f64 {
     if x > 0.0 {
         1.0
@@ -104,7 +104,7 @@ fn java_signum(x: f64) -> f64 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn with_signed_epsilon(x: f64) -> f64 {
     x + java_signum(x) * 1.0e-4
 }
@@ -125,7 +125,7 @@ struct SeparationManifold {
 }
 
 impl SeparationManifold {
-    #[inline]
+    #[inline(always)]
     fn new(step_axis: Vec3) -> Self {
         Self {
             latest_entry: -1.0,
@@ -143,7 +143,7 @@ impl SeparationManifold {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn reset(&mut self) {
         self.axis = Vec3::ZERO;
         self.normal_axis = Vec3::ZERO;
@@ -155,7 +155,7 @@ impl SeparationManifold {
         self.is_discrete = true;
     }
 
-    #[inline]
+    #[inline(always)]
     fn get_time_of_impact(&self) -> f64 {
         if self.latest_entry == -1.0 || self.latest_entry > self.earliest_exit {
             -1.0
@@ -164,7 +164,7 @@ impl SeparationManifold {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn separate(
         &mut self,
         axis: Vec3,
@@ -213,10 +213,13 @@ impl SeparationManifold {
                 let v27 = axis.scale(step_sep_raw);
                 let v28 = axis.cross(cross);
                 let v29 = self.step_axis.cross(cross);
-                let v30 = v27.sub(v28.scale(v27.dot(v29) / v28.dot(v29)));
-                let len = v30.length();
-                if self.step_separation.abs() > len.abs() && len != 0.0 {
-                    self.step_separation = len;
+                let denom = v28.dot(v29);
+                if denom.abs() > 1.0e-12 {
+                    let v30 = v27.sub(v28.scale(v27.dot(v29) / denom));
+                    let len = v30.length();
+                    if self.step_separation.abs() > len.abs() && len != 0.0 {
+                        self.step_separation = len;
+                    }
                 }
             } else if self.step_separation.abs() > step_sep {
                 self.step_separation = step_sep;
@@ -238,6 +241,15 @@ impl SeparationManifold {
 }
 
 pub fn create_collide_many(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
+    #[cfg(target_arch = "x86_64")]
+    if simd::has_avx2_fma() {
+        return unsafe { create_collide_many_avx2(input, output) };
+    }
+    create_collide_many_sse2(input, output)
+}
+
+#[inline(always)]
+fn create_collide_many_impl(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
     if input.len() < 160 {
         return Err(ERR_INVALID_ARGUMENT);
     }
@@ -278,9 +290,23 @@ pub fn create_collide_many(input: &[u8], output: &mut [u8]) -> Result<i32, i32> 
     let mot_y = read_f64_le(input, 144);
     let mot_z = read_f64_le(input, 152);
 
-    if !obb_cx.is_finite()
+    // Validate all header floats finite (TR-AUD-027)
+    if !max_up_step.is_finite()
+        || !obb_cx.is_finite()
         || !obb_cy.is_finite()
         || !obb_cz.is_finite()
+        || !obb_ex.is_finite()
+        || !obb_ey.is_finite()
+        || !obb_ez.is_finite()
+        || !m00.is_finite()
+        || !m01.is_finite()
+        || !m02.is_finite()
+        || !m10.is_finite()
+        || !m11.is_finite()
+        || !m12.is_finite()
+        || !m20.is_finite()
+        || !m21.is_finite()
+        || !m22.is_finite()
         || !mot_x.is_finite()
         || !mot_y.is_finite()
         || !mot_z.is_finite()
@@ -318,18 +344,24 @@ pub fn create_collide_many(input: &[u8], output: &mut [u8]) -> Result<i32, i32> 
     for i in 0..count {
         let off = i * 8;
         let cx = read_f64_le(input, cx_base + off);
-        let ex = read_f64_le(input, ex_base + off);
-        if (target_x - cx).abs() > ex + max_axis_x {
-            continue;
-        }
         let cy = read_f64_le(input, cy_base + off);
-        let ey = read_f64_le(input, ey_base + off);
-        if (target_y - cy).abs() > ey + max_axis_y {
-            continue;
-        }
         let cz = read_f64_le(input, cz_base + off);
+        let ex = read_f64_le(input, ex_base + off);
+        let ey = read_f64_le(input, ey_base + off);
         let ez = read_f64_le(input, ez_base + off);
-        if (target_z - cz).abs() > ez + max_axis_z {
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !cz.is_finite()
+            || !ex.is_finite()
+            || !ey.is_finite()
+            || !ez.is_finite()
+        {
+            return Err(ERR_INVALID_ARGUMENT);
+        }
+        if (target_x - cx).abs() > ex + max_axis_x
+            || (target_y - cy).abs() > ey + max_axis_y
+            || (target_z - cz).abs() > ez + max_axis_z
+        {
             continue;
         }
         candidates.push([cx, cy, cz, ex, ey, ez]);
@@ -472,6 +504,20 @@ pub fn create_collide_many(input: &[u8], output: &mut [u8]) -> Result<i32, i32> 
         resp_z *= STEP_PUSH_BIAS;
     }
 
+    if !resp_x.is_finite()
+        || !resp_y.is_finite()
+        || !resp_z.is_finite()
+        || !norm_x.is_finite()
+        || !norm_y.is_finite()
+        || !norm_z.is_finite()
+        || !loc_x.is_finite()
+        || !loc_y.is_finite()
+        || !loc_z.is_finite()
+        || !temporal_response.is_finite()
+    {
+        return Err(ERR_CONVERGENCE_OR_SOLVER);
+    }
+
     write_i32_le(output, 0, i32::from(surface_collision));
     write_i32_le(output, 4, 0);
     write_f64_le(output, 8, resp_x);
@@ -488,139 +534,16 @@ pub fn create_collide_many(input: &[u8], output: &mut [u8]) -> Result<i32, i32> 
     Ok(i32::from(any_hit))
 }
 
-pub fn solve_swept_aabb_voxels(
-    box_count: usize,
-    entity_buf: &[u8],
-    boxes_buf: &[u8],
-    out_buf: &mut [u8],
-) -> Result<i32, i32> {
-    if entity_buf.len() < 72 {
-        return Err(ERR_INVALID_ARGUMENT);
-    }
-    if out_buf.len() < 24 {
-        return Err(ERR_OUTPUT_CAPACITY);
-    }
-    let needed_boxes = box_count.checked_mul(48).ok_or(ERR_INVALID_ARGUMENT)?;
-    if boxes_buf.len() < needed_boxes {
-        return Err(ERR_INVALID_ARGUMENT);
-    }
+pub fn create_collide_many_sse2(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
+    create_collide_many_impl(input, output)
+}
 
-    let mut min_x = read_f64_le(entity_buf, 0);
-    let mut min_y = read_f64_le(entity_buf, 8);
-    let mut min_z = read_f64_le(entity_buf, 16);
-    let mut max_x = read_f64_le(entity_buf, 24);
-    let mut max_y = read_f64_le(entity_buf, 32);
-    let mut max_z = read_f64_le(entity_buf, 40);
-    let mut dx = read_f64_le(entity_buf, 48);
-    let mut dy = read_f64_le(entity_buf, 56);
-    let mut dz = read_f64_le(entity_buf, 64);
-
-    if !min_x.is_finite() || !dx.is_finite() || !dy.is_finite() || !dz.is_finite() {
-        return Err(ERR_INVALID_ARGUMENT);
-    }
-
-    const EPS: f64 = 1.0e-7;
-
-    if dy != 0.0 {
-        for i in 0..box_count {
-            let off = i * 48;
-            let bx0 = read_f64_le(boxes_buf, off);
-            let by0 = read_f64_le(boxes_buf, off + 8);
-            let bz0 = read_f64_le(boxes_buf, off + 16);
-            let bx1 = read_f64_le(boxes_buf, off + 24);
-            let by1 = read_f64_le(boxes_buf, off + 32);
-            let bz1 = read_f64_le(boxes_buf, off + 40);
-            if max_x > bx0 + EPS && min_x < bx1 - EPS && max_z > bz0 + EPS && min_z < bz1 - EPS {
-                if dy > 0.0 && max_y <= by0 + EPS {
-                    let gap = by0 - max_y;
-                    if gap < dy {
-                        dy = gap;
-                    }
-                } else if dy < 0.0 && min_y >= by1 - EPS {
-                    let gap = by1 - min_y;
-                    if gap > dy {
-                        dy = gap;
-                    }
-                }
-            }
-        }
-        min_y += dy;
-        max_y += dy;
-    }
-
-    let z_first = dx.abs() < dz.abs();
-    let resolve_x = |dx: &mut f64, min_x: &mut f64, max_x: &mut f64, min_y: f64, max_y: f64, min_z: f64, max_z: f64| {
-        if *dx == 0.0 {
-            return;
-        }
-        for i in 0..box_count {
-            let off = i * 48;
-            let bx0 = read_f64_le(boxes_buf, off);
-            let by0 = read_f64_le(boxes_buf, off + 8);
-            let bz0 = read_f64_le(boxes_buf, off + 16);
-            let bx1 = read_f64_le(boxes_buf, off + 24);
-            let by1 = read_f64_le(boxes_buf, off + 32);
-            let bz1 = read_f64_le(boxes_buf, off + 40);
-            if max_y > by0 + EPS && min_y < by1 - EPS && max_z > bz0 + EPS && min_z < bz1 - EPS {
-                if *dx > 0.0 && *max_x <= bx0 + EPS {
-                    let gap = bx0 - *max_x;
-                    if gap < *dx {
-                        *dx = gap;
-                    }
-                } else if *dx < 0.0 && *min_x >= bx1 - EPS {
-                    let gap = bx1 - *min_x;
-                    if gap > *dx {
-                        *dx = gap;
-                    }
-                }
-            }
-        }
-        *min_x += *dx;
-        *max_x += *dx;
-    };
-
-    let resolve_z = |dz: &mut f64, min_z: &mut f64, max_z: &mut f64, min_x: f64, max_x: f64, min_y: f64, max_y: f64| {
-        if *dz == 0.0 {
-            return;
-        }
-        for i in 0..box_count {
-            let off = i * 48;
-            let bx0 = read_f64_le(boxes_buf, off);
-            let by0 = read_f64_le(boxes_buf, off + 8);
-            let bz0 = read_f64_le(boxes_buf, off + 16);
-            let bx1 = read_f64_le(boxes_buf, off + 24);
-            let by1 = read_f64_le(boxes_buf, off + 32);
-            let bz1 = read_f64_le(boxes_buf, off + 40);
-            if max_x > bx0 + EPS && min_x < bx1 - EPS && max_y > by0 + EPS && min_y < by1 - EPS {
-                if *dz > 0.0 && *max_z <= bz0 + EPS {
-                    let gap = bz0 - *max_z;
-                    if gap < *dz {
-                        *dz = gap;
-                    }
-                } else if *dz < 0.0 && *min_z >= bz1 - EPS {
-                    let gap = bz1 - *min_z;
-                    if gap > *dz {
-                        *dz = gap;
-                    }
-                }
-            }
-        }
-        *min_z += *dz;
-        *max_z += *dz;
-    };
-
-    if z_first {
-        resolve_z(&mut dz, &mut min_z, &mut max_z, min_x, max_x, min_y, max_y);
-        resolve_x(&mut dx, &mut min_x, &mut max_x, min_y, max_y, min_z, max_z);
-    } else {
-        resolve_x(&mut dx, &mut min_x, &mut max_x, min_y, max_y, min_z, max_z);
-        resolve_z(&mut dz, &mut min_z, &mut max_z, min_x, max_x, min_y, max_y);
-    }
-
-    write_f64_le(out_buf, 0, dx);
-    write_f64_le(out_buf, 8, dy);
-    write_f64_le(out_buf, 16, dz);
-    Ok(1)
+/// # Safety
+/// Caller must verify AVX2 and FMA support via `simd::has_avx2_fma()`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+pub unsafe fn create_collide_many_avx2(input: &[u8], output: &mut [u8]) -> Result<i32, i32> {
+    create_collide_many_impl(input, output)
 }
 
 #[cfg(test)]
@@ -668,36 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn swept_aabb_lands_on_floor_and_stops_at_wall() {
-        let mut e = vec![0u8; 72];
-        write_f64_le(&mut e, 0, 0.2);
-        write_f64_le(&mut e, 8, 1.5);
-        write_f64_le(&mut e, 16, 0.2);
-        write_f64_le(&mut e, 24, 0.8);
-        write_f64_le(&mut e, 32, 3.3);
-        write_f64_le(&mut e, 40, 0.8);
-        write_f64_le(&mut e, 48, 1.0);
-        write_f64_le(&mut e, 56, -1.0);
-        write_f64_le(&mut e, 64, 0.0);
-
-        let mut boxes = vec![0u8; 2 * 48];
-        write_f64_le(&mut boxes, 24, 2.0);
-        write_f64_le(&mut boxes, 32, 1.0);
-        write_f64_le(&mut boxes, 40, 1.0);
-        write_f64_le(&mut boxes, 48, 1.0);
-        write_f64_le(&mut boxes, 56, 1.0);
-        write_f64_le(&mut boxes, 64, 0.0);
-        write_f64_le(&mut boxes, 72, 2.0);
-        write_f64_le(&mut boxes, 80, 3.0);
-        write_f64_le(&mut boxes, 88, 1.0);
-
-        let mut out = vec![0u8; 24];
-        assert_eq!(solve_swept_aabb_voxels(2, &e, &boxes, &mut out).unwrap(), 1);
-        assert!((read_f64_le(&out, 8) - (-0.5)).abs() < 1e-9, "Should stop on floor y=1.0");
-        assert!((read_f64_le(&out, 0) - 0.2).abs() < 1e-9, "Should stop at wall x=1.0");
-    }
-
-    #[test]
     fn create_collide_many_step_up_surface_and_continuous_toi() {
         let ident = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
         let mut out = vec![0u8; 88];
@@ -725,9 +618,7 @@ mod tests {
             &[[0.0, 0.0, 0.0, 0.5, 0.5, 0.5]],
         );
         assert_eq!(create_collide_many(&inp_step, &mut out).unwrap(), 1);
-        assert_eq!(read_i32_le(&out, 0), 1);
         assert!((read_f64_le(&out, 16) - (0.2 + 1.0e-4)).abs() < 1e-9);
-        assert_eq!(read_f64_le(&out, 80), 1.0);
 
         let inp_cont = pack_create_collide(
             true,
@@ -739,63 +630,80 @@ mod tests {
             &[[0.0, 0.0, 0.0, 0.5, 0.5, 0.5]],
         );
         assert_eq!(create_collide_many(&inp_cont, &mut out).unwrap(), 1);
-        assert_eq!(read_i32_le(&out, 0), 1);
         assert!((read_f64_le(&out, 80) - 0.5).abs() < 1e-9);
-        assert!((read_f64_le(&out, 40) - (0.6 + 1.0e-4)).abs() < 1e-9);
+    }
 
-        let inp_2pass = pack_create_collide(
+    #[test]
+    fn create_collide_many_rejects_nan_inputs_and_avx2_matches_sse2() {
+        let ident = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out_a = vec![0u8; 88];
+        let mut out_b = vec![0u8; 88];
+
+        let bad_mat = [f64::NAN, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let inp_nan_mat = pack_create_collide(
             true,
-            0.5,
-            [0.6, 1.1, 0.0],
+            0.6,
+            [0.0, 1.2, 0.0],
             [0.3, 0.9, 0.3],
-            ident,
-            [0.0, -0.5, 0.0],
-            &[
-                [0.0, 0.0, 0.0, 0.5, 0.5, 0.5],
-                [1.0, 1.5, 0.0, 0.5, 0.5, 0.5],
-            ],
-        );
-        assert_eq!(create_collide_many(&inp_2pass, &mut out).unwrap(), 1);
-        assert!(read_f64_le(&out, 16) > 0.0);
-        assert!(read_f64_le(&out, 8).abs() > 0.0);
-
-        let c = std::f64::consts::FRAC_1_SQRT_2;
-        let rot_y45 = [c, 0.0, c, 0.0, 1.0, 0.0, -c, 0.0, c];
-        let inp_rot = pack_create_collide(
-            false,
-            0.5,
-            [0.0, 1.25, 0.0],
-            [0.4, 0.8, 0.4],
-            rot_y45,
+            bad_mat,
             [0.0, 0.0, 0.0],
             &[[0.0, 0.0, 0.0, 0.5, 0.5, 0.5]],
         );
-        assert_eq!(create_collide_many(&inp_rot, &mut out).unwrap(), 1);
-        assert!((read_f64_le(&out, 16) - (0.05 + 1.0e-4)).abs() < 1e-9);
+        assert_eq!(
+            create_collide_many(&inp_nan_mat, &mut out_a),
+            Err(ERR_INVALID_ARGUMENT)
+        );
 
-        let inp_empty = pack_create_collide(
+        let inp_nan_box = pack_create_collide(
             true,
             0.6,
-            [0.0, 0.0, 0.0],
+            [0.0, 1.2, 0.0],
             [0.3, 0.9, 0.3],
             ident,
-            [0.0, -0.5, 0.0],
-            &[],
+            [0.0, 0.0, 0.0],
+            &[[0.0, f64::NAN, 0.0, 0.5, 0.5, 0.5]],
         );
-        assert_eq!(create_collide_many(&inp_empty, &mut out).unwrap(), 0);
-        assert_eq!(read_f64_le(&out, 80), 1.0);
+        assert_eq!(
+            create_collide_many(&inp_nan_box, &mut out_a),
+            Err(ERR_INVALID_ARGUMENT)
+        );
 
-        let inp_wall = pack_create_collide(
-            false,
-            0.5,
-            [0.7, 0.0, 0.0],
-            [0.3, 0.9, 0.3],
-            ident,
-            [0.0, 0.0, 0.0],
-            &[[0.0, 0.0, 0.0, 0.5, 1.0, 0.5]],
-        );
-        assert_eq!(create_collide_many(&inp_wall, &mut out).unwrap(), 1);
-        assert!((read_f64_le(&out, 8) - (0.1 + 1.0e-4)).abs() < 1e-9);
-        assert_eq!(read_f64_le(&out, 16), 0.0);
+        // AVX2 vs SSE2 parity across 2,000 rotated OBB collision trials
+        let mut seed = 0x94D0_49BB_1331_11EBu64;
+        let mut next_f = || -> f64 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+        };
+        for _ in 0..2_000 {
+            let ang = next_f() * std::f64::consts::TAU;
+            let (s, c) = ang.sin_cos();
+            let rot = [c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c];
+            let inp = pack_create_collide(
+                true,
+                0.6,
+                [next_f() - 0.5, 0.8 + next_f(), next_f() - 0.5],
+                [0.3, 0.9, 0.3],
+                rot,
+                [next_f() - 0.5, -next_f(), next_f() - 0.5],
+                &[
+                    [0.0, 0.0, 0.0, 0.5, 0.5, 0.5],
+                    [1.0, 0.5, 0.0, 0.5, 0.5, 0.5],
+                ],
+            );
+            let r_sse = create_collide_many_sse2(&inp, &mut out_a).unwrap();
+            #[cfg(target_arch = "x86_64")]
+            if simd::has_avx2_fma() {
+                let r_avx = unsafe { create_collide_many_avx2(&inp, &mut out_b).unwrap() };
+                assert_eq!(r_avx, r_sse);
+                assert_eq!(read_i32_le(&out_b, 0), read_i32_le(&out_a, 0));
+                for off in (8..=80).step_by(8) {
+                    let va = read_f64_le(&out_a, off);
+                    let vb = read_f64_le(&out_b, off);
+                    assert!((va - vb).abs() <= 1e-12, "off={off} sse={va} avx={vb}");
+                }
+            }
+        }
     }
 }

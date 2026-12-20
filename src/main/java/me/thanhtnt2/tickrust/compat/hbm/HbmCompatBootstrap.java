@@ -1,11 +1,16 @@
 package me.thanhtnt2.tickrust.compat.hbm;
 
+import me.thanhtnt2.tickrust.TickRust;
 import net.neoforged.fml.ModList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class HbmCompatBootstrap {
     private static final Logger LOGGER = LoggerFactory.getLogger("TickRust/HBM");
+
+    static {
+        TickRust.registerUnloadHook(HbmCompatBootstrap::onServerStopping);
+    }
 
     private HbmCompatBootstrap() {
     }
@@ -27,10 +32,12 @@ public final class HbmCompatBootstrap {
 
     public static void onServerStopping() {
         HbmFastCaches.clearAll();
+        HbmMixinCaches.clearAll();
         try {
             ModList list = ModList.get();
             if (list != null && list.isLoaded("hbm")) {
-                HbmRustRadiationBackend.install();
+                HbmRustRadiationBackend.uninstallAndFlushAll();
+                HbmRustNukeRayHook.releaseAllActiveRays();
             }
         } catch (Throwable ignored) {
         }

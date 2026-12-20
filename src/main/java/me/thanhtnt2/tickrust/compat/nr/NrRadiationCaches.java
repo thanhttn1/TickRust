@@ -33,7 +33,6 @@ import java.util.WeakHashMap;
 public final class NrRadiationCaches {
     private static final long BG_TTL_TICKS = 1200L;
 
-    private static final MethodHandle BY_BLOCK_GETTER = resolveFieldGetter(WorldSourceRegistry.class, "byBlock", Map.class);
     private static final MethodHandle CONTAMINATED_GETTER = resolveFieldGetter(WorldSourceRegistry.class, "contaminatedChunks", Set.class);
     private static final MethodHandle DOSE_CTOR = resolveDoseCtor();
     private static final Object ZERO_DOSE = createZeroDose();
@@ -42,9 +41,11 @@ public final class NrRadiationCaches {
     private static volatile int cachedConfigMask = -1;
     private static volatile byte[] radioactiveStateLut = new byte[4096];
 
+    private record LastBgSlot(WeakReference<ServerLevel> levelRef, LevelBgCache cache) {
+    }
+
     private static final Map<ServerLevel, LevelBgCache> BG_CACHES = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastBgLevelRef;
-    private static LevelBgCache lastBgCache;
+    private static volatile LastBgSlot lastBgSlot;
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_NUCLEAR_RADIATION_RUST, NrRadiationCaches::clearAll);
@@ -99,8 +100,7 @@ public final class NrRadiationCaches {
         }
         synchronized (BG_CACHES) {
             BG_CACHES.clear();
-            lastBgLevelRef = null;
-            lastBgCache = null;
+            lastBgSlot = null;
         }
     }
 
@@ -117,16 +117,15 @@ public final class NrRadiationCaches {
         }
         synchronized (BG_CACHES) {
             BG_CACHES.remove(level);
-            WeakReference<ServerLevel> ref = lastBgLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastBgLevelRef = null;
-                lastBgCache = null;
+            LastBgSlot slot = lastBgSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastBgSlot = null;
             }
         }
     }
 
     public static boolean shouldSkipMarkChanged(ServerLevel level, BlockPos pos) {
-        if (level == null || pos == null || BY_BLOCK_GETTER == null) {
+        if (level == null || pos == null) {
             return false;
         }
         MinecraftServer server = level.getServer();
@@ -145,16 +144,7 @@ public final class NrRadiationCaches {
         if (reg == null) {
             return false;
         }
-        Map<?, ?> byBlock;
-        try {
-            byBlock = (Map<?, ?>) BY_BLOCK_GETTER.invokeExact((Object) reg);
-        } catch (Throwable ignored) {
-            return false;
-        }
-        if (byBlock == null) {
-            return false;
-        }
-        if (byBlock.isEmpty()) {
+        if (reg.size() == 0) {
             return true;
         }
         return reg.atBlock(pos) == null;
@@ -306,12 +296,9 @@ public final class NrRadiationCaches {
     }
 
     private static LevelBgCache getOrCreateBgCache(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastBgLevelRef;
-        if (ref != null && ref.get() == level) {
-            LevelBgCache c = lastBgCache;
-            if (c != null) {
-                return c;
-            }
+        LastBgSlot slot = lastBgSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.cache();
         }
         synchronized (BG_CACHES) {
             LevelBgCache c = BG_CACHES.get(level);
@@ -319,8 +306,7 @@ public final class NrRadiationCaches {
                 c = new LevelBgCache(level.getGameTime());
                 BG_CACHES.put(level, c);
             }
-            lastBgLevelRef = new WeakReference<>(level);
-            lastBgCache = c;
+            lastBgSlot = new LastBgSlot(new WeakReference<>(level), c);
             return c;
         }
     }

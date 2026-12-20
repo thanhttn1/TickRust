@@ -1,71 +1,62 @@
 package me.thanhtnt2.tickrust.sandbox;
 
-import me.thanhtnt2.tickrust.api.NativeStatus;
-import me.thanhtnt2.tickrust.compat.industrial.MekHeatSolverBridge;
+import me.thanhtnt2.tickrust.compat.ecosystem.C2meCompatBridge;
+import me.thanhtnt2.tickrust.compat.ecosystem.DoesPotatoTickClaimCache;
+import me.thanhtnt2.tickrust.compat.industrial.AdAstraGravityCache;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
-import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
-import org.junit.jupiter.api.BeforeAll;
+import me.thanhtnt2.tickrust.config.TickRustModuleId;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.Random;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class Tier23CompatParityTest {
-    @BeforeAll
-    static void initNative() {
+    @AfterEach
+    void cleanup() {
+        AdAstraGravityCache.clearAll();
+        DoesPotatoTickClaimCache.clearAll();
         RuntimeFlags.resetToDefaults();
-        assertEquals(NativeStatus.ACTIVE, NativeBridgeLoader.init());
     }
 
     @Test
-    void mekanismHeatNetworkRustMatchesJavaAndConservesEnergy() {
-        Random rng = new Random(0x3E1C_7EA7L);
-        int n = 64;
-        int e = 120;
-        double[] temps = new double[n];
-        double[] invCap = new double[n];
-        double[] invCond = new double[n];
-        double[] invIns = new double[n];
-        double[] ambient = new double[n];
-        for (int i = 0; i < n; i++) {
-            ambient[i] = 300.0;
-            temps[i] = i < 8 ? (900.0 + rng.nextDouble() * 500.0) : (300.0 + rng.nextDouble() * 40.0);
-            invCap[i] = 0.5 + rng.nextDouble() * 1.5;
-            invCond[i] = 1.0 + rng.nextDouble() * 8.0;
-            invIns[i] = 1e14;
-        }
-        int[] edgeU = new int[e];
-        int[] edgeV = new int[e];
-        for (int k = 0; k < e; k++) {
-            edgeU[k] = k % n;
-            edgeV[k] = (k + 1 + rng.nextInt(5)) % n;
-        }
+    void deletedDeadMekHeatAndVillagerGuardAbsentAndLiveTier23CachesWork() {
+        String prop = System.getProperty("tickrust.classes.dir");
+        assertNotNull(prop);
+        Path root = Path.of(prop.split(java.io.File.pathSeparator)[0]);
 
-        double energyBefore = 0.0;
-        for (int i = 0; i < n; i++) {
-            energyBefore += temps[i] / invCap[i];
-        }
+        assertFalse(Files.exists(root.resolve("me/thanhtnt2/tickrust/compat/industrial/MekHeatSolverBridge.class")),
+                "Dead MekHeatSolverBridge must not exist in v2.1.0");
+        assertFalse(Files.exists(root.resolve("me/thanhtnt2/tickrust/mixin/compat/mobs/VillagerGuardDutyMixin.class")),
+                "Negative-ROI VillagerGuardDutyMixin must not exist in v2.1.0");
 
-        MekHeatSolverBridge.HeatResult rustRes = MekHeatSolverBridge.stepNetwork(temps, invCap, invCond, invIns, ambient, edgeU, edgeV);
-        MekHeatSolverBridge.HeatResult javaRes = MekHeatSolverBridge.stepNetworkJava(temps, invCap, invCond, invIns, ambient, edgeU, edgeV);
+        // AdAstraGravityCache concurrent put/get, cap clearing, and module disable cleanup
+        ResourceKey<Level> mars = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("ad_astra", "mars"));
+        ResourceKey<Level> venus = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("ad_astra", "venus"));
+        assertNull(AdAstraGravityCache.get(mars));
+        AdAstraGravityCache.put(mars, 0.378f);
+        AdAstraGravityCache.put(venus, 0.904f);
+        assertEquals(0.378f, AdAstraGravityCache.get(mars), 1e-6f);
+        assertEquals(0.904f, AdAstraGravityCache.get(venus), 1e-6f);
 
-        assertEquals(javaRes.activeNodes(), rustRes.activeNodes());
-        assertEquals(javaRes.adjacentTransfer(), rustRes.adjacentTransfer(), 1e-9);
-        assertEquals(javaRes.environmentTransfer(), rustRes.environmentTransfer(), 1e-9);
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_AD_ASTRA, false);
+        assertNull(AdAstraGravityCache.get(mars), "Disabling COMPAT_AD_ASTRA must invalidate AdAstraGravityCache");
+        assertNull(AdAstraGravityCache.get(venus));
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_AD_ASTRA, true);
 
-        double energyAfter = 0.0;
-        for (int i = 0; i < n; i++) {
-            assertEquals(javaRes.temps()[i], rustRes.temps()[i], 1e-9, "Mek heat temp mismatch at node=" + i);
-            energyAfter += rustRes.temps()[i] / invCap[i];
-        }
-        assertEquals(energyBefore, energyAfter, 1e-5, "Insulated Mekanism heat graph must conserve thermal energy");
+        // C2meCompatBridge clean state without C2ME on test runtime classpath
+        assertFalse(C2meCompatBridge.isC2meLoaded());
+        assertFalse(C2meCompatBridge.isSafeMainThread(null));
+        assertEquals("absent", C2meCompatBridge.summary());
 
-        double[] ambTemps = new double[n];
-        java.util.Arrays.fill(ambTemps, 300.0);
-        MekHeatSolverBridge.HeatResult idleRes = MekHeatSolverBridge.stepNetwork(ambTemps, invCap, invCond, invIns, ambient, edgeU, edgeV);
-        assertEquals(0, idleRes.activeNodes());
-        assertEquals(0.0, idleRes.adjacentTransfer(), 1e-12);
-        assertEquals(0.0, idleRes.environmentTransfer(), 1e-12);
+        // DoesPotatoTickClaimCache null-safe lifecycle
+        DoesPotatoTickClaimCache.onLevelUnload(null);
+        DoesPotatoTickClaimCache.clearAll();
     }
 }

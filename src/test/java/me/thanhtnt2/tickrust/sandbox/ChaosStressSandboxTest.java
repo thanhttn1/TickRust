@@ -2,23 +2,31 @@ package me.thanhtnt2.tickrust.sandbox;
 
 import io.netty.buffer.Unpooled;
 import me.thanhtnt2.tickrust.api.NativeStatus;
+import me.thanhtnt2.tickrust.compat.ecosystem.DoesPotatoTickClaimCache;
+import me.thanhtnt2.tickrust.compat.flowingfluids.FFFluidCaches;
+import me.thanhtnt2.tickrust.compat.flowingfluids.FFRustWorldBridge;
 import me.thanhtnt2.tickrust.compat.hbm.HbmFastCaches;
-import me.thanhtnt2.tickrust.compat.industrial.MekHeatSolverBridge;
-import me.thanhtnt2.tickrust.compat.nr.NrDdaBridge;
-import me.thanhtnt2.tickrust.compat.ntmspace.FloodFill3DEngine;
+import me.thanhtnt2.tickrust.compat.industrial.AdAstraGravityCache;
 import me.thanhtnt2.tickrust.compat.pipes.PipesSolverBridge;
-import me.thanhtnt2.tickrust.compat.sable.ObbVoxelBridge;
-import me.thanhtnt2.tickrust.compat.smog.SmogStencilBridge;
+import me.thanhtnt2.tickrust.compat.sable.SableIdleCaches;
+import me.thanhtnt2.tickrust.config.GovernorProfile;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import me.thanhtnt2.tickrust.config.TickRustStartupConfig;
 import me.thanhtnt2.tickrust.core.CoreBlockEntityClusterEngine;
+import me.thanhtnt2.tickrust.core.CoreEntitySpatialEngine;
 import me.thanhtnt2.tickrust.core.CoreExplosionDdaEngine;
+import me.thanhtnt2.tickrust.core.CoreMsptGovernor;
 import me.thanhtnt2.tickrust.core.CorePotentialEngine;
 import me.thanhtnt2.tickrust.mixinplugin.TickRustMixinPlugin;
 import me.thanhtnt2.tickrust.nativebridge.DirectBufferPool;
 import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
+import me.thanhtnt2.tickrust.nativebridge.PinnedDirectBuffer;
 import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,22 +42,41 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class ChaosStressSandboxTest {
+    private static final int MOB_CAN_FLOAT = 1 << 1;
+    private static final int MOB_TALL_2 = 1 << 4;
+
     @BeforeAll
     static void init() {
         RuntimeFlags.resetToDefaults();
         assertEquals(NativeStatus.ACTIVE, NativeBridgeLoader.init());
+        assertEquals(2, TickRustNative.nativeAbiVersion());
     }
 
     @AfterEach
     void cleanup() {
         CoreBlockEntityClusterEngine.shutdownTelemetry();
-        TickRustNative.shutdownAllSafe();
+        CoreBlockEntityClusterEngine.resetModuleStats();
+        CoreMsptGovernor.reset();
+        CorePotentialEngine.releaseBuffers();
+        CoreExplosionDdaEngine.releaseBuffers();
         HbmFastCaches.clearAll();
+        FFRustWorldBridge.clearAll();
+        FFFluidCaches.clearAll();
+        AdAstraGravityCache.clearAll();
+        DoesPotatoTickClaimCache.clearAll();
+        SableIdleCaches.clearAll();
+        TickRustNative.shutdownAllSafe();
         RuntimeFlags.resetToDefaults();
     }
 
     @Test
     void idleWorldZeroCostProfile() {
+        // Warm up Netty buffer / JIT paths so timing reflects runtime cost rather than first-test classload
+        var warmBuf = Unpooled.buffer(64);
+        warmBuf.writeLong(1L);
+        HbmFastCaches.fnv1a64(warmBuf);
+        warmBuf.release();
+
         long t0 = System.nanoTime();
         long radWorld = TickRustNative.nativeHbmRadCreateWorld();
         assertTrue(radWorld > 0);
@@ -72,23 +99,33 @@ final class ChaosStressSandboxTest {
         }
         buf.release();
 
-        int n = 256;
-        double[] temps = new double[n];
-        double[] ones = new double[n];
-        Arrays.fill(temps, 300.0);
-        Arrays.fill(ones, 1.0);
-        int[] eu = new int[n - 1];
-        int[] ev = new int[n - 1];
-        for (int i = 0; i < n - 1; i++) {
-            eu[i] = i;
-            ev[i] = i + 1;
+        // Separated entities with valid pushable flags: must produce exact zero push and zero cramming
+        int n = 128;
+        double[] minX = new double[n], minY = new double[n], minZ = new double[n];
+        double[] maxX = new double[n], maxY = new double[n], maxZ = new double[n];
+        int[] flags = new int[n];
+        double[] outDx = new double[n], outDz = new double[n];
+        int[] outCram = new int[n];
+        for (int i = 0; i < n; i++) {
+            double x = i * 4.0;
+            minX[i] = x - 0.3;
+            maxX[i] = x + 0.3;
+            minY[i] = 64.0;
+            maxY[i] = 65.8;
+            minZ[i] = -0.3;
+            maxZ[i] = 0.3;
+            flags[i] = CoreEntitySpatialEngine.FLAG_PUSHABLE | CoreEntitySpatialEngine.FLAG_LIVING;
         }
-        var mekIdle = MekHeatSolverBridge.stepNetwork(temps, ones, ones, ones, temps, eu, ev);
-        assertEquals(0, mekIdle.activeNodes());
+        CoreEntitySpatialEngine.solvePushJava(n, minX, minY, minZ, maxX, maxY, maxZ, flags, outDx, outDz, outCram);
+        for (int i = 0; i < n; i++) {
+            assertEquals(0, outCram[i]);
+            assertEquals(0.0, outDx[i], 0.0);
+            assertEquals(0.0, outDz[i], 0.0);
+        }
 
         assertEquals(0, TickRustNative.nativeArenaFree(radWorld));
         double elapsedMs = (System.nanoTime() - t0) / 1_000_000.0;
-        System.out.printf("[TickRust Sandbox] Idle World Profile (128 rad chunks x50t + 500 FNV hashes + 256 ambient heat): %.2f ms%n", elapsedMs);
+        System.out.printf("[TickRust Sandbox] Idle World Profile (128 rad chunks x50t + 500 FNV hashes + 128 spread push): %.2f ms%n", elapsedMs);
         assertTrue(elapsedMs < 500.0, "Idle world profile took unexpectedly long: " + elapsedMs + " ms");
         assertEquals(0, TickRustNative.nativeActiveHandles());
     }
@@ -98,6 +135,7 @@ final class ChaosStressSandboxTest {
         Random rng = new Random(0x3E6A_BA5EL);
         long startAll = System.nanoTime();
 
+        // 1. HBM Radiation: 256 chunks x 20 ticks
         long tRad0 = System.nanoTime();
         long radWorld = TickRustNative.nativeHbmRadCreateWorld();
         for (int cx = 0; cx < 16; cx++) {
@@ -118,6 +156,7 @@ final class ChaosStressSandboxTest {
         assertEquals(0, TickRustNative.nativeArenaFree(radWorld));
         double radMs = (System.nanoTime() - tRad0) / 1_000_000.0;
 
+        // 2. HBM Nuke MK5 (AVX2 raymarch)
         long tNuke0 = System.nanoTime();
         int sx = 32, sy = 32, sz = 32;
         int totalCells = sx * sy * sz;
@@ -125,7 +164,7 @@ final class ChaosStressSandboxTest {
         int rayCount = 50_000;
         int classCount = 2;
         int tableLen = radius + 1;
-        double[] blockAtten = HbmFastCaches.buildAttenuationTableExact(1.5f, radius);
+        double[] blockAtten = HbmFastCaches.buildAttenuationTableExact(1.5f, 350, radius);
         int tablesOff = 64;
         int gridOff = tablesOff + classCount * tableLen * 8;
         int inNukeBytes = gridOff + totalCells;
@@ -168,57 +207,8 @@ final class ChaosStressSandboxTest {
         }
         double nukeMs = (System.nanoTime() - tNuke0) / 1_000_000.0;
 
-        long tRbmk0 = System.nanoTime();
-        int rW = 15, rH = 15, rN = rW * rH;
-        int rbmkInBytes = 16 + rN * 8;
-        int rbmkOutBytes = rN * 8;
-        try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(rbmkInBytes);
-             DirectBufferPool.Lease outL = DirectBufferPool.acquire(rbmkOutBytes)) {
-            ByteBuffer in = inL.buffer();
-            ByteBuffer out = outL.buffer();
-            in.putInt(0, rW);
-            in.putInt(4, rH);
-            in.putDouble(8, 0.5);
-            double initHeatSum = 0.0;
-            for (int i = 0; i < rN; i++) {
-                double h = (i == 112) ? 1400.0 : 20.0;
-                initHeatSum += h;
-                in.putDouble(16 + i * 8, h);
-            }
-            for (int step = 0; step < 100; step++) {
-                int active = TickRustNative.nativeHbmRbmkHeat2D(in, rbmkInBytes, out, rbmkOutBytes);
-                assertTrue(active > 0);
-                for (int i = 0; i < rN; i++) {
-                    in.putDouble(16 + i * 8, out.getDouble(i * 8));
-                }
-            }
-            double finalHeatSum = 0.0;
-            for (int i = 0; i < rN; i++) {
-                finalHeatSum += out.getDouble(i * 8);
-            }
-            assertEquals(initHeatSum, finalHeatSum, 1e-6, "RBMK 100-tick thermal conservation violated");
-        }
-        double rbmkMs = (System.nanoTime() - tRbmk0) / 1_000_000.0;
-
-        long tFlood0 = System.nanoTime();
-        int fs = 24;
-        byte[] fGrid = new byte[fs * fs * fs];
-        int fStrideY = fs * fs;
-        for (int y = 0; y < fs; y++) {
-            for (int z = 0; z < fs; z++) {
-                for (int x = 0; x < fs; x++) {
-                    if (x == 0 || x == fs - 1 || y == 0 || y == fs - 1 || z == 0 || z == fs - 1) {
-                        fGrid[x + fs * z + fStrideY * y] = 1;
-                    }
-                }
-            }
-        }
-        var flood = FloodFill3DEngine.run(fs, fs, fs, 12, 12, 12, 12_000, 0, 0, fGrid);
-        assertFalse(flood.leaked());
-        assertEquals(22 * 22 * 22, flood.count());
-        double floodMs = (System.nanoTime() - tFlood0) / 1_000_000.0;
-
-        long tTier12 = System.nanoTime();
+        // 3. PipesNPhysics dense Gaussian 128x128 + residual ground-truth check (||Ax - b||_inf < 1e-8)
+        long tPipes0 = System.nanoTime();
         int pn = 128;
         double[][] pA = new double[pn][pn];
         double[] pB = new double[pn];
@@ -231,91 +221,147 @@ final class ChaosStressSandboxTest {
         double[] pX = PipesSolverBridge.trySolveGaussianRust(pA, pB);
         assertNotNull(pX);
         assertEquals(pn, pX.length);
-
-        int sn = 256;
-        int[] sxs = new int[sn], szs = new int[sn];
-        float[] sVals = new float[sn], sAbs = new float[sn];
-        for (int i = 0; i < sn; i++) {
-            sxs[i] = i & 15;
-            szs[i] = i >>> 4;
-            sVals[i] = (i % 7 == 0) ? 80.0f : 5.0f;
-            sAbs[i] = 0.2f;
+        double maxResidual = 0.0;
+        for (int r = 0; r < pn; r++) {
+            double ax = 0.0;
+            for (int c = 0; c < pn; c++) {
+                ax += pA[r][c] * pX[c];
+            }
+            maxResidual = Math.max(maxResidual, Math.abs(ax - pB[r]));
         }
-        for (int t = 0; t < 20; t++) {
-            sVals = SmogStencilBridge.step2D(sxs, szs, sVals, sAbs, 0.15f, 0.04f, 0.02f, 0.01f);
-        }
-        double tier12Ms = (System.nanoTime() - tTier12) / 1_000_000.0;
+        assertTrue(maxResidual < 1e-8, "Pipes Gaussian residual exceeded 1e-8: " + maxResidual);
+        double pipesMs = (System.nanoTime() - tPipes0) / 1_000_000.0;
 
+        // 4. Core v2.1.0 BitVoxel + FlatBiDir A* (R=48) + AVX2 NaturalSpawner + AVX2 ExplosionDDA + SoA Potential + SpatialPush (valid non-zero flags!)
         long tCore0 = System.nanoTime();
-        int ec = 500, pc = 8;
-        try (DirectBufferPool.Lease eIn = DirectBufferPool.acquire(ec * 56);
-             DirectBufferPool.Lease eOut = DirectBufferPool.acquire(ec * 28);
-             DirectBufferPool.Lease tEnt = DirectBufferPool.acquire(ec * 32);
-             DirectBufferPool.Lease tPlr = DirectBufferPool.acquire(pc * 24);
-             DirectBufferPool.Lease tBit = DirectBufferPool.acquire(ec * pc);
-             DirectBufferPool.Lease tDel = DirectBufferPool.acquire(ec * pc * 12)) {
-            ByteBuffer eb = eIn.buffer();
-            ByteBuffer te = tEnt.buffer();
-            for (int i = 0; i < ec; i++) {
-                double x = (rng.nextDouble() - 0.5) * 20.0;
-                double y = 64.0;
-                double z = (rng.nextDouble() - 0.5) * 20.0;
-                int off = i * 56;
-                eb.putDouble(off, x);
-                eb.putDouble(off + 8, y);
-                eb.putDouble(off + 16, z);
-                eb.putDouble(off + 24, 0.3);
-                eb.putDouble(off + 32, 1.8);
-                eb.putInt(off + 40, i);
-                eb.putInt(off + 44, 1);
-                eb.putInt(off + 48, 0);
-                eb.putInt(off + 52, 0);
+        long bvWorld = TickRustNative.nativeCoreBitVoxelCreateWorld();
+        assertTrue(bvWorld > 0L);
+        try (DirectBufferPool.Lease secL = DirectBufferPool.acquire(2048);
+             DirectBufferPool.Lease tgtL = DirectBufferPool.acquire(12);
+             DirectBufferPool.Lease outPathL = DirectBufferPool.acquire(16_384);
+             DirectBufferPool.Lease spawnInL = DirectBufferPool.acquire(16 * 12);
+             DirectBufferPool.Lease spawnOutL = DirectBufferPool.acquire(64 * 16)) {
+            ByteBuffer floorSec = secL.buffer();
+            for (int i = 0; i < 256; i++) {
+                floorSec.putLong(i * 8, 0L);
+            }
+            // Solid floor at ly = 3 (words 12..15 = all ones)
+            for (int wz = 0; wz < 4; wz++) {
+                floorSec.putLong(((3 << 2) | wz) * 8, -1L);
+            }
+            for (int cx = 0; cx < 4; cx++) {
+                for (int cz = 0; cz < 2; cz++) {
+                    assertEquals(0, TickRustNative.decodePackedStatus(
+                            TickRustNative.nativeCoreBitVoxelUploadSection(bvWorld, cx, 0, cz, 0, floorSec)));
+                }
+            }
+            // Upload empty air sections above (sy=1) and solid below (sy=-1)
+            for (int i = 0; i < 256; i++) {
+                floorSec.putLong(i * 8, 0L);
+            }
+            for (int cx = 0; cx < 4; cx++) {
+                for (int cz = 0; cz < 2; cz++) {
+                    assertEquals(0, TickRustNative.decodePackedStatus(
+                            TickRustNative.nativeCoreBitVoxelUploadSection(bvWorld, cx, 1, cz, 0, floorSec)));
+                    assertEquals(0, TickRustNative.decodePackedStatus(
+                            TickRustNative.nativeCoreBitVoxelUploadSection(bvWorld, cx, -1, cz, 0, floorSec)));
+                }
+            }
+            ByteBuffer tgt = tgtL.buffer();
+            tgt.putInt(0, 56);
+            tgt.putInt(4, 4);
+            tgt.putInt(8, 12);
+            long pathRes = TickRustNative.nativeCoreBitAStarSolve(
+                    bvWorld, 2, 4, 2, tgt, 1, 8192, 64, 0, 3, MOB_CAN_FLOAT | MOB_TALL_2, outPathL.buffer(), 16_384
+            );
+            assertFalse(TickRustNative.isPackedNeedSection(pathRes));
+            int pathStatus = TickRustNative.decodePackedStatus(pathRes);
+            assertTrue(pathStatus > 0, "FlatBiDir A* must reach R=56 goal");
+            assertNotEquals(0, pathStatus & 0x4000_0000, "REACHED_FLAG must be set");
 
-                te.putDouble(i * 32, x);
-                te.putDouble(i * 32 + 8, z);
-                te.putDouble(i * 32 + 16, 64.0 * 64.0);
-                te.putInt(i * 32 + 24, i);
-                te.putInt(i * 32 + 28, 0);
+            ByteBuffer spIn = spawnInL.buffer();
+            for (int cx = 0; cx < 4; cx++) {
+                spIn.putInt(cx * 12, cx);
+                spIn.putInt(cx * 12 + 4, 0);
+                spIn.putInt(cx * 12 + 8, 0);
             }
-            ByteBuffer tp = tPlr.buffer();
-            for (int p = 0; p < pc; p++) {
-                tp.putDouble(p * 24, (p - 4) * 10.0);
-                tp.putDouble(p * 24 + 8, (p - 4) * 10.0);
-                tp.putInt(p * 24 + 16, p);
-                tp.putInt(p * 24 + 20, 0);
-            }
-            for (int i = 0; i < ec * pc; i++) {
-                tBit.buffer().put(i, (byte) 0);
-            }
-            assertTrue(TickRustNative.nativeCoreEntitySpatialPush(ec, eb, eOut.buffer()) >= 0);
-            assertTrue(TickRustNative.nativeCoreTrackerDiff(ec, pc, te, tp, tBit.buffer(), tDel.buffer(), ec * pc * 12) >= 0);
+            int spawnCount = TickRustNative.nativeCoreNaturalSpawnBatch(bvWorld, spIn, 4, null, 0, 4, spawnOutL.buffer(), 64);
+            assertEquals(16, spawnCount, "4 flat sections x 4 maxPerSection must emit 16 valid spawn candidates");
         }
+        assertEquals(0, TickRustNative.nativeArenaFree(bvWorld));
+
+        // TR-AUD-084 FIX: 500 overlapping entities with VALID non-zero flags (FLAG_PUSHABLE | FLAG_LIVING)
+        int ec = 500;
+        double[] minX = new double[ec], minY = new double[ec], minZ = new double[ec];
+        double[] maxX = new double[ec], maxY = new double[ec], maxZ = new double[ec];
+        int[] flags = new int[ec];
+        double[] pushDx = new double[ec], pushDz = new double[ec];
+        int[] cram = new int[ec];
+        for (int i = 0; i < ec; i++) {
+            double x = (rng.nextDouble() - 0.5) * 6.0;
+            double z = (rng.nextDouble() - 0.5) * 6.0;
+            minX[i] = x - 0.35;
+            maxX[i] = x + 0.35;
+            minY[i] = 64.0;
+            maxY[i] = 65.8;
+            minZ[i] = z - 0.35;
+            maxZ[i] = z + 0.35;
+            flags[i] = CoreEntitySpatialEngine.FLAG_PUSHABLE | CoreEntitySpatialEngine.FLAG_LIVING;
+        }
+        CoreEntitySpatialEngine.solvePushJava(ec, minX, minY, minZ, maxX, maxY, maxZ, flags, pushDx, pushDz, cram);
+        int totalCram = 0;
+        double totalPushMag = 0.0;
+        for (int i = 0; i < ec; i++) {
+            totalCram += cram[i];
+            totalPushMag += Math.hypot(pushDx[i], pushDz[i]);
+        }
+        assertTrue(totalCram > 500, "500 packed pushable entities must produce substantial non-zero cramming, got " + totalCram);
+        assertTrue(totalPushMag > 10.0, "500 packed pushable entities must produce non-zero push impulses, got " + totalPushMag);
+
+        // Potential SoA AVX2 stress
+        int pCount = 256;
+        double[] px = new double[pCount], py = new double[pCount], pz = new double[pCount], pc = new double[pCount];
+        for (int i = 0; i < pCount; i++) {
+            px[i] = (rng.nextDouble() - 0.5) * 80.0;
+            py[i] = 64.0 + rng.nextDouble() * 16.0;
+            pz[i] = (rng.nextDouble() - 0.5) * 80.0;
+            pc[i] = 0.5 + rng.nextDouble() * 2.0;
+        }
+        Object owner = new Object();
+        double potRust = CorePotentialEngine.evaluateSoa(owner, pCount, px, py, pz, pc, 5.0, 68.0, -3.0, 1.5);
+        double potJava = CorePotentialEngine.evaluateJavaSoa(pCount, px, py, pz, pc, 5.0, 68.0, -3.0, 1.5);
+        assertEquals(potJava, potRust, 1e-10);
         double coreMs = (System.nanoTime() - tCore0) / 1_000_000.0;
         double totalMs = (System.nanoTime() - startAll) / 1_000_000.0;
 
         System.out.printf(
-                "[TickRust Megabase Stress] Total=%.2fms | HBM Rad(256c x20t)=%.2fms | MK5(50k rays)=%.2fms | RBMK(15x15 x100t)=%.2fms | Flood3D(10.6k vox)=%.2fms | Pipes128+Smog256=%.2fms | Core(500e)=%.2fms%n",
-                totalMs, radMs, nukeMs, rbmkMs, floodMs, tier12Ms, coreMs
+                "[TickRust v2.1.0 Megabase Stress] Total=%.2fms | HBM Rad(256c x20t)=%.2fms | MK5(50k rays)=%.2fms | Pipes128=%.2fms | Core(BitA*+Spawn+500ePush+SoAPot)=%.2fms (cram=%d)%n",
+                totalMs, radMs, nukeMs, pipesMs, coreMs, totalCram
         );
 
         assertTrue(DirectBufferPool.pooledBytesEstimate() <= 16L * 1024L * 1024L,
                 "DirectBufferPool exceeded 16 MiB cap: " + DirectBufferPool.pooledBytesEstimate());
+        CorePotentialEngine.releaseBuffers();
         TickRustNative.shutdownAllSafe();
         assertEquals(0, TickRustNative.nativeActiveHandles());
         assertEquals(0L, TickRustNative.nativeEstimatedOffheapBytes());
+        assertEquals(0L, PinnedDirectBuffer.totalPinnedBytes());
     }
 
     @Test
     void pathologicalEdgeCasesNeverCrashJvm() {
         ByteBuffer heapBuf = ByteBuffer.allocate(64);
-        assertTrue(TickRustNative.nativeCoreSolveAStar(null, 64, null, 64) < 0);
-        assertTrue(TickRustNative.nativeCoreSolveAStar(heapBuf, 64, heapBuf, 64) < 0);
+        assertTrue(TickRustNative.nativeCoreExplosionDda(null, 64, null, 64) < 0);
         assertTrue(TickRustNative.nativeCoreExplosionDda(heapBuf, 64, heapBuf, 64) < 0);
+        assertTrue(TickRustNative.nativeCoreNaturalSpawnBatch(-1L, heapBuf, 1, null, 0, 1, heapBuf, 1) < 0);
+        assertTrue(TickRustNative.decodePackedStatus(
+                TickRustNative.nativeCoreBitAStarSolve(-1L, 0, 0, 0, heapBuf, 1, 64, 16, 0, 3, 0, heapBuf, 64)) < 0);
         assertTrue(TickRustNative.nativeCompatPipesGaussianSolve(4, heapBuf, heapBuf, heapBuf) < 0);
-        assertTrue(TickRustNative.nativeCompatNrBatchDda(heapBuf, 64, heapBuf, 64) < 0);
-        assertTrue(TickRustNative.nativeCompatSmogStep2D(heapBuf, 64, heapBuf, 64) < 0);
-        assertTrue(TickRustNative.nativeCompatSweptAabbVoxels(1, heapBuf, heapBuf, heapBuf) < 0);
-        assertTrue(TickRustNative.nativeCompatMekHeatStep(heapBuf, 64, heapBuf, 64) < 0);
+        assertTrue(TickRustNative.nativeCompatPipesSolveNetwork(heapBuf, 64, heapBuf, 64) < 0);
+        assertTrue(TickRustNative.nativeCompatCreateCollideMany(heapBuf, 160, heapBuf, 88) < 0);
+        assertTrue(TickRustNative.nativeHbmVntMarch(heapBuf, 64, heapBuf, 64) < 0);
+        assertTrue(TickRustNative.nativeHbmNukeMk5March(heapBuf, 64, heapBuf, 64) < 0);
+        assertTrue(TickRustNative.nativeCompatFFUploadSection(-1L, 0, 0, 0, 1, 1, heapBuf, heapBuf) < 0);
 
         long h = TickRustNative.nativeHbmRadCreateWorld();
         TickRustNative.nativeHbmRadLoadChunk(h, -1_875_000, 1_875_000);
@@ -327,14 +373,14 @@ final class ChaosStressSandboxTest {
         assertEquals(0, TickRustNative.nativeArenaFree(h));
         assertTrue(TickRustNative.nativeArenaFree(h) < 0, "Double free must return error code");
 
-        assertEquals(0L, TickRustNative.nativeHbmWeightedShareU128(0L, Long.MAX_VALUE, 0L, Long.MAX_VALUE));
-        assertEquals(0L, TickRustNative.nativeHbmWeightedShareU128(-100L, 50L, 100L, 1000L));
-        assertEquals(Long.MAX_VALUE, TickRustNative.nativeHbmWeightedShareU128(Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE));
+        assertEquals(0L, HbmFastCaches.weightedShareExactJava(0L, Long.MAX_VALUE, 0L, Long.MAX_VALUE));
+        assertEquals(0L, HbmFastCaches.weightedShareExactJava(-100L, 50L, 100L, 1000L));
+        assertEquals(Long.MAX_VALUE, HbmFastCaches.weightedShareExactJava(Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE));
+        assertEquals(500L, HbmFastCaches.weightedShareExactJava(500L, 2_000L, 1_000L, 10_000L),
+                "share >= total must cap at Math.min(amount, cap), preventing 200% energy dupe (TR-AUD-043)");
 
         double[][] nanMat = {{Double.NaN, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
         assertNull(PipesSolverBridge.trySolveGaussianRust(nanMat, new double[]{1, 2, 3, 4}));
-        double[] nanSwept = ObbVoxelBridge.solveSweptAabb(0, 0, 0, 1, 1, 1, Double.NaN, 0, 0, new double[6], 1);
-        assertEquals(3, nanSwept.length);
 
         for (int i = 0; i < 1000; i++) {
             long dh = TickRustNative.nativeArenaCreateDummy(1024);
@@ -346,11 +392,40 @@ final class ChaosStressSandboxTest {
     }
 
     @Test
-    void trueDisableProofAll45ModulesAndNativeFallback(@TempDir Path tempDir) throws Exception {
-        assertEquals(45, TickRustModuleId.ALL.length);
+    void trueDisableProofAll50ModulesRealCacheReleaseAndNativeFallback(@TempDir Path tempDir) throws Exception {
+        assertEquals(50, TickRustModuleId.ALL.length, "Expected 50 modules (14 Core + 36 Compat) in v2.1.0");
         assertFalse(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.defaultEnabled());
         assertFalse(RuntimeFlags.isEnabled(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR));
         assertFalse(RuntimeFlags.isGovernorEnabled());
+
+        // Real cache release proof on live disable (not just counting dummy callbacks!)
+        ResourceKey<Level> moonDim = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("ad_astra", "moon"));
+        AdAstraGravityCache.put(moonDim, 0.165f);
+        assertEquals(0.165f, AdAstraGravityCache.get(moonDim), 1e-6f);
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_AD_ASTRA, false);
+        assertNull(AdAstraGravityCache.get(moonDim), "Disabling COMPAT_AD_ASTRA must clear AdAstraGravityCache immediately");
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.COMPAT_AD_ASTRA, true);
+
+        CoreBlockEntityClusterEngine.recordTiming("test:heavy_machine", 90_000L);
+        assertTrue(CoreBlockEntityClusterEngine.topReportLines(5).get(0).contains("test:heavy_machine"));
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.CORE_CHUNK_CLUSTER_BE, false);
+        assertTrue(CoreBlockEntityClusterEngine.topReportLines(5).get(0).contains("No timing samples"),
+                "Disabling CORE_CHUNK_CLUSTER_BE must clear timing buckets immediately");
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.CORE_CHUNK_CLUSTER_BE, true);
+
+        double[] flat = new double[64 * 4];
+        for (int i = 0; i < 64; i++) {
+            flat[i * 4] = i + 1.0;
+            flat[i * 4 + 1] = 2.0;
+            flat[i * 4 + 2] = -i - 1.0;
+            flat[i * 4 + 3] = 1.0;
+        }
+        double nativeVal = CorePotentialEngine.evaluate(64, flat, 0.0, 0.0, 0.0, 1.0);
+        assertTrue(PinnedDirectBuffer.totalPinnedBytes() > 0L);
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.CORE_POTENTIAL_SIMD, false);
+        assertEquals(0L, PinnedDirectBuffer.totalPinnedBytes(),
+                "Disabling CORE_POTENTIAL_SIMD must release its pinned DirectByteBuffer");
+        RuntimeFlags.setModuleEnabled(TickRustModuleId.CORE_POTENTIAL_SIMD, true);
 
         AtomicInteger callbackCount = new AtomicInteger();
         for (TickRustModuleId id : TickRustModuleId.ALL) {
@@ -365,25 +440,15 @@ final class ChaosStressSandboxTest {
             RuntimeFlags.setModuleEnabled(id, id.defaultEnabled());
             assertEquals(id.defaultEnabled(), RuntimeFlags.isEnabled(id), "Restore default failed for " + id);
         }
-        assertTrue(callbackCount.get() >= TickRustModuleId.ALL.length,
-                "Every module disable callback must have fired");
+        assertTrue(callbackCount.get() >= TickRustModuleId.ALL.length);
 
         RuntimeFlags.setNativeEnabled(false);
         assertEquals(NativeStatus.FALLBACK_DISABLED_BY_CONFIG, NativeBridgeLoader.status());
         assertFalse(NativeBridgeLoader.isNativeActive());
         assertTrue(NativeBridgeLoader.isLibraryLoaded());
-
-        float[] smogFallback = SmogStencilBridge.step2D(
-                new int[]{0, 1}, new int[]{0, 0}, new float[]{50f, 0f}, new float[]{0f, 0f}, 0.2f, 0f, 0f, 0f);
-        assertTrue(smogFallback[1] > 0f);
-        double[] nrFallback = NrDdaBridge.evaluateBatch(0, 0, 0, 4, 4, 4,
-                new double[]{0, 1.0}, new double[]{0, 0.5},
-                new double[]{0.5, 1.5, 1.5, 3.5, 1.5, 1.5}, new byte[64]);
-        assertEquals(1.0, nrFallback[0], 1e-12);
-        var mekFallback = MekHeatSolverBridge.stepNetwork(
-                new double[]{500.0, 300.0}, new double[]{1.0, 1.0}, new double[]{2.0, 2.0},
-                new double[]{1e12, 1e12}, new double[]{300.0, 300.0}, new int[]{0}, new int[]{1});
-        assertTrue(mekFallback.temps()[1] > 300.0);
+        double fallbackVal = CorePotentialEngine.evaluate(64, flat, 0.0, 0.0, 0.0, 1.0);
+        assertEquals(nativeVal, fallbackVal, 1e-11, "Pure-Java fallback must match Rust AVX2 potential");
+        assertNull(PipesSolverBridge.trySolveGaussianRust(new double[][]{{1,0,0,0},{0,1,0,0},{0,0,1,0},{0,0,0,1}}, new double[]{1,1,1,1}));
         RuntimeFlags.setNativeEnabled(true);
         assertTrue(NativeBridgeLoader.isNativeActive());
 
@@ -393,14 +458,15 @@ final class ChaosStressSandboxTest {
         assertTrue(TickRustMixinPlugin.evaluateRuleForTest(
                 ratsHarvest, cfg, Set.of("rats"),
                 Set.of("com.github.alexthe666.rats.server.entity.ai.goal.harvest.BaseRatHarvestGoal")),
-                "RatsRebornHarvestMixin must apply on create-only (rats@9.0.0)");
+                "RatsRebornHarvestMixin must apply when BaseRatHarvestGoal exists (both Rats 8.3.0 & 9.0.0)");
         assertFalse(TickRustMixinPlugin.evaluateRuleForTest(
                 ratsHarvest, cfg, Set.of("rats"), Set.of()),
-                "RatsRebornHarvestMixin must skip cleanly on ind/ntm (rats@8.3.0)");
+                "RatsRebornHarvestMixin must skip cleanly when BaseRatHarvestGoal is absent");
 
         cfg.setMasterEnabled(false);
         Set<String> sampleMods = Set.of("hbm", "ntmspace", "create", "sable", "mekanism", "rats",
-                "hydrakernel", "sarosslopes", "cable_facades", "adchimneys", "fastleafdecay", "treeharvester");
+                "hydrakernel", "sarosslopes", "cable_facades", "adchimneys", "fastleafdecay",
+                "treeharvester", "doespotatotick");
         for (String mixin : TickRustMixinPlugin.registeredMixins()) {
             assertFalse(TickRustMixinPlugin.evaluateRuleForTest(mixin, cfg, sampleMods, Set.of()),
                     "master_enabled=false must block mixin " + mixin);

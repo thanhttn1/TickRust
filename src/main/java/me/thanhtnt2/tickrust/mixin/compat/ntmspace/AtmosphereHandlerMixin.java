@@ -37,7 +37,7 @@ public abstract class AtmosphereHandlerMixin {
             AtmosphereBlob ignore,
             CallbackInfoReturnable<CBT_Atmosphere> cir
     ) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ATMOSPHERE_RUST) || level == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ATMOSPHERE_RUST) || level == null || level.isClientSide()) {
             return;
         }
         LinkedHashMap<AtmosphereProvider, AtmosphereBlob> blobs = worldBlobs.get(level.dimension());
@@ -46,12 +46,21 @@ public abstract class AtmosphereHandlerMixin {
         }
         long now = level.getGameTime();
         NtmSpaceCaches.CachedAtmo cached = NtmSpaceCaches.getPlanetAtmo(level);
-        if (cached != null && (now - cached.tick()) < 20L) {
-            cir.setReturnValue(cached.atmo());
-            return;
+        if (cached != null) {
+            long dt = now - cached.tick();
+            if (dt >= 0L && dt < 20L) {
+                CBT_Atmosphere template = cached.atmo();
+                cir.setReturnValue(template == null ? null : template.copy());
+                return;
+            }
         }
         CBT_Atmosphere fresh = AtmosphereHandler.getCelestialAtmosphere(level);
-        NtmSpaceCaches.putPlanetAtmo(level, now, fresh);
+        if (fresh == null || fresh.fluids == null || fresh.fluids.isEmpty()) {
+            NtmSpaceCaches.putPlanetAtmo(level, now, null);
+            cir.setReturnValue(null);
+            return;
+        }
+        NtmSpaceCaches.putPlanetAtmo(level, now, fresh.copy());
         cir.setReturnValue(fresh);
     }
 }

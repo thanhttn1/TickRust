@@ -3,7 +3,7 @@ use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub const ABI_VERSION: i32 = 1;
+pub const ABI_VERSION: i32 = 2;
 
 pub const ERR_NULL_OR_INVALID_BUFFER: i32 = -1;
 pub const ERR_INVALID_ARGUMENT: i32 = -2;
@@ -11,6 +11,7 @@ pub const ERR_INVALID_HANDLE: i32 = -3;
 pub const ERR_OUTPUT_CAPACITY: i32 = -4;
 pub const ERR_PANIC_CAUGHT: i32 = -5;
 pub const ERR_CONVERGENCE_OR_SOLVER: i32 = -6;
+pub const ERR_ALIASING_OVERLAP: i32 = -7;
 pub const STATUS_FALLBACK_JAVA: i32 = -10;
 pub const STATUS_NEED_SECTION: i32 = -11;
 
@@ -75,13 +76,19 @@ where
     }
 }
 
-/// # Safety
-/// Caller must keep the JNI DirectByteBuffer live for the call lifetime.
-pub unsafe fn direct_buffer_read<'a>(
+#[derive(Clone, Copy)]
+pub struct RawBufSpec {
+    pub ptr: *mut u8,
+    pub len: usize,
+    pub writable: bool,
+}
+
+pub fn extract_raw_buf(
     env: &JNIEnv<'_>,
     buf: &JByteBuffer<'_>,
     required_bytes: usize,
-) -> Result<&'a [u8], i32> {
+    writable: bool,
+) -> Result<RawBufSpec, i32> {
     if buf.is_null() {
         return Err(ERR_NULL_OR_INVALID_BUFFER);
     }
@@ -95,34 +102,90 @@ pub unsafe fn direct_buffer_read<'a>(
         .get_direct_buffer_capacity(buf)
         .map_err(|_| ERR_NULL_OR_INVALID_BUFFER)?;
     if cap < required_bytes {
-        return Err(ERR_NULL_OR_INVALID_BUFFER);
+        return Err(if writable {
+            ERR_OUTPUT_CAPACITY
+        } else {
+            ERR_NULL_OR_INVALID_BUFFER
+        });
     }
-    Ok(std::slice::from_raw_parts(ptr as *const u8, required_bytes))
+    Ok(RawBufSpec {
+        ptr,
+        len: required_bytes,
+        writable,
+    })
+}
+
+#[inline]
+pub fn check_no_overlap(bufs: &[RawBufSpec]) -> Result<(), i32> {
+    for i in 0..bufs.len() {
+        let a = &bufs[i];
+        if a.len == 0 {
+            continue;
+        }
+        let a_start = a.ptr as usize;
+        let a_end = a_start
+            .checked_add(a.len)
+            .ok_or(ERR_NULL_OR_INVALID_BUFFER)?;
+        for b in &bufs[(i + 1)..] {
+            if b.len == 0 || (!a.writable && !b.writable) {
+                continue;
+            }
+            let b_start = b.ptr as usize;
+            let b_end = b_start
+                .checked_add(b.len)
+                .ok_or(ERR_NULL_OR_INVALID_BUFFER)?;
+            if a_start < b_end && b_start < a_end {
+                return Err(ERR_ALIASING_OVERLAP);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// # Safety
-/// Caller must keep the JNI DirectByteBuffer live and exclusively borrowed for the call lifetime.
+/// Caller must validate non-overlap via `check_no_overlap` and keep `_owner` live for `'a`.
+#[inline]
+pub unsafe fn spec_as_slice<'a>(_owner: &'a JByteBuffer<'_>, spec: RawBufSpec) -> &'a [u8] {
+    if spec.len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(spec.ptr as *const u8, spec.len)
+    }
+}
+
+/// # Safety
+/// Caller must validate non-overlap via `check_no_overlap` and keep `_owner` live for `'a`.
+#[inline]
+#[allow(clippy::mut_from_ref)]
+pub unsafe fn spec_as_mut_slice<'a>(_owner: &'a JByteBuffer<'_>, spec: RawBufSpec) -> &'a mut [u8] {
+    if spec.len == 0 {
+        &mut []
+    } else {
+        std::slice::from_raw_parts_mut(spec.ptr, spec.len)
+    }
+}
+
+/// # Safety
+/// Caller must ensure no overlapping writable buffer aliases `buf` during `'a`.
+pub unsafe fn direct_buffer_read<'a>(
+    env: &JNIEnv<'_>,
+    buf: &'a JByteBuffer<'_>,
+    required_bytes: usize,
+) -> Result<&'a [u8], i32> {
+    let spec = extract_raw_buf(env, buf, required_bytes, false)?;
+    Ok(spec_as_slice(buf, spec))
+}
+
+/// # Safety
+/// Caller must ensure exclusive access to `buf` (no overlapping read or write buffers) during `'a`.
+#[allow(clippy::mut_from_ref)]
 pub unsafe fn direct_buffer_write<'a>(
     env: &JNIEnv<'_>,
-    buf: &JByteBuffer<'_>,
+    buf: &'a JByteBuffer<'_>,
     required_bytes: usize,
 ) -> Result<&'a mut [u8], i32> {
-    if buf.is_null() {
-        return Err(ERR_NULL_OR_INVALID_BUFFER);
-    }
-    let ptr = env
-        .get_direct_buffer_address(buf)
-        .map_err(|_| ERR_NULL_OR_INVALID_BUFFER)?;
-    if ptr.is_null() {
-        return Err(ERR_NULL_OR_INVALID_BUFFER);
-    }
-    let cap = env
-        .get_direct_buffer_capacity(buf)
-        .map_err(|_| ERR_NULL_OR_INVALID_BUFFER)?;
-    if cap < required_bytes {
-        return Err(ERR_OUTPUT_CAPACITY);
-    }
-    Ok(std::slice::from_raw_parts_mut(ptr, required_bytes))
+    let spec = extract_raw_buf(env, buf, required_bytes, true)?;
+    Ok(spec_as_mut_slice(buf, spec))
 }
 
 #[inline]
@@ -240,8 +303,71 @@ mod tests {
     }
 
     #[test]
+    fn overlap_guard_rejects_aliasing_and_allows_disjoint_or_shared_reads() {
+        let mut mem = [0u8; 128];
+        let base = mem.as_mut_ptr();
+        let r0 = RawBufSpec {
+            ptr: base,
+            len: 64,
+            writable: false,
+        };
+        let w0 = RawBufSpec {
+            ptr: base,
+            len: 64,
+            writable: true,
+        };
+        let w_partial = RawBufSpec {
+            ptr: unsafe { base.add(32) },
+            len: 64,
+            writable: true,
+        };
+        let w_disjoint = RawBufSpec {
+            ptr: unsafe { base.add(64) },
+            len: 64,
+            writable: true,
+        };
+        let r_overlap = RawBufSpec {
+            ptr: unsafe { base.add(16) },
+            len: 32,
+            writable: false,
+        };
+        let w_empty = RawBufSpec {
+            ptr: base,
+            len: 0,
+            writable: true,
+        };
+
+        assert_eq!(check_no_overlap(&[r0, w0]), Err(ERR_ALIASING_OVERLAP));
+        assert_eq!(
+            check_no_overlap(&[r0, w_partial]),
+            Err(ERR_ALIASING_OVERLAP)
+        );
+        assert_eq!(
+            check_no_overlap(&[w0, w_partial]),
+            Err(ERR_ALIASING_OVERLAP)
+        );
+        assert_eq!(
+            check_no_overlap(&[r_overlap, w_partial]),
+            Err(ERR_ALIASING_OVERLAP)
+        );
+        assert_eq!(check_no_overlap(&[r0, r_overlap, w_disjoint]), Ok(()));
+        assert_eq!(check_no_overlap(&[r0, w_empty]), Ok(()));
+        assert_eq!(
+            check_no_overlap(&[
+                RawBufSpec {
+                    ptr: (usize::MAX - 4) as *mut u8,
+                    len: 16,
+                    writable: true,
+                },
+                r0,
+            ]),
+            Err(ERR_NULL_OR_INVALID_BUFFER)
+        );
+    }
+
+    #[test]
     fn packed_section_and_status_roundtrip() {
-        for code in [0, 1, 2, 3, -1, -3, -5, -10, i32::MIN, i32::MAX] {
+        for code in [0, 1, 2, 3, -1, -3, -5, -7, -10, i32::MIN, i32::MAX] {
             let p = pack_status(code);
             assert!(p >= 0, "status {code} must have bit63=0");
             assert_eq!(unpack_need_section(p), None);
@@ -260,7 +386,13 @@ mod tests {
             assert!(p < 0, "need_section ({cx},{sy},{cz}) must have bit63=1");
             assert_eq!(unpack_need_section(p), Some((cx, sy, cz)));
         }
-        assert_eq!(pack_need_section(2_097_152, 0, 0), pack_status(STATUS_FALLBACK_JAVA));
-        assert_eq!(pack_need_section(0, 2_048, 0), pack_status(STATUS_FALLBACK_JAVA));
+        assert_eq!(
+            pack_need_section(2_097_152, 0, 0),
+            pack_status(STATUS_FALLBACK_JAVA)
+        );
+        assert_eq!(
+            pack_need_section(0, 2_048, 0),
+            pack_status(STATUS_FALLBACK_JAVA)
+        );
     }
 }

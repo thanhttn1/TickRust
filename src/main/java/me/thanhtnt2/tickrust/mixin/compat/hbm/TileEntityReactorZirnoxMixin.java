@@ -22,11 +22,27 @@ public abstract class TileEntityReactorZirnoxMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.HBM_RBMK_AND_MACHINES)) {
             return;
         }
-        if (te != null && !te.isOn && !te.redstonePowered && te.heat == 0 && te.pressure == 0
-                && (te.steam == null || te.steam.getFill() == 0)) {
-            if ((level.getGameTime() + pos.hashCode()) % 10L != 0L) {
-                ci.cancel();
+        if (te == null || te.isOn || te.redstonePowered || te.heat != 0 || te.pressure != 0) {
+            return;
+        }
+        if ((te.steam != null && te.steam.getFill() != 0)
+                || (te.water != null && te.water.getFill() != 0)
+                || (te.carbonDioxide != null && te.carbonDioxide.getFill() != 0)) {
+            return;
+        }
+        if (te.inventory != null) {
+            int slots = te.inventory.getSlots();
+            for (int i = 24; i <= 27 && i < slots; i++) {
+                if (!te.inventory.getStackInSlot(i).isEmpty()) {
+                    return;
+                }
             }
+        }
+        if (level.hasNearbyAlivePlayer(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 16.0)) {
+            return;
+        }
+        if ((level.getGameTime() + pos.hashCode()) % 10L != 0L) {
+            ci.cancel();
         }
     }
 }

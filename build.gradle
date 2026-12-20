@@ -127,7 +127,9 @@ def optionalCompatJars = [
         'D:/Sklauncher/instances/create-only/mods/hydrakernel-1.0.0.jar',
         'D:/Sklauncher/instances/create-only/mods/sarosslopes-1.0.1.jar',
         'D:/Sklauncher/instances/create-only/mods/cable_facades-1.21.1-NeoForge-2.1.4.jar',
-        'D:/Sklauncher/instances/ntm-1-21-1/mods/AdChimneys-1.21.1-11.1.15.0-NeoForge-build.1399.jar'
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/AdChimneys-1.21.1-11.1.15.0-NeoForge-build.1399.jar',
+        'C:/Users/namba/Downloads/doespotatotick-1.21.1-5.6.4.jar',
+        'C:/Users/namba/Downloads/c2me-neoforge-mc1.21.1-0.3.0+alpha.0.21.jar'
 ]
 
 dependencies {
@@ -218,6 +220,8 @@ def buildRustNative = tasks.register('buildRustNative', Exec) {
     commandLine = ['cargo', 'build', '--release']
 
     inputs.file('native/Cargo.toml')
+    inputs.file('native/Cargo.lock').optional()
+    inputs.property('modVersion', project.mod_version)
     inputs.dir('native/src')
     outputs.file("src/main/resources/natives/${nativePlatformDir}/${nativeFileName}")
     outputs.file("src/main/resources/natives/${nativePlatformDir}/tickrust_native.meta")

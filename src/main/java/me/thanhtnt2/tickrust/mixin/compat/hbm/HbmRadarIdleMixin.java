@@ -45,6 +45,10 @@ public abstract class HbmRadarIdleMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.HBM_RBMK_AND_MACHINES)) {
             return;
         }
+        if (HbmFastCaches.wasRadarPopulatedThisTick(server)) {
+            ci.cancel();
+            return;
+        }
         if (HbmFastCaches.shouldSkipRadarUpdate(server)) {
             if (matchingEntities != null && !matchingEntities.isEmpty()) {
                 matchingEntities.clear();

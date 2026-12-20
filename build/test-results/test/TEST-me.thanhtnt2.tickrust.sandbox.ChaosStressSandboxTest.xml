@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:25:41.676Z" hostname="DESKTOP-HR0UAJU" time="0.448">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T19:52:47.868Z" hostname="DESKTOP-HR0UAJU" time="0.285">
   <properties/>
-  <testcase name="idleWorldZeroCostProfile()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.253"/>
-  <testcase name="megabaseExtremeStressProfileAndMemoryCap()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.063"/>
-  <testcase name="pathologicalEdgeCasesNeverCrashJvm()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.005"/>
-  <testcase name="trueDisableProofAll45ModulesAndNativeFallback(Path)" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.122"/>
-  <system-out><![CDATA[WARN StatusConsoleListener Advanced terminal features are not available in this environment
-[TickRust Sandbox] Idle World Profile (128 rad chunks x50t + 500 FNV hashes + 256 ambient heat): 212.46 ms
-[TickRust Megabase Stress] Total=57.22ms | HBM Rad(256c x20t)=30.11ms | MK5(50k rays)=6.71ms | RBMK(15x15 x100t)=2.80ms | Flood3D(10.6k vox)=5.25ms | Pipes128+Smog256=10.22ms | Core(500e)=2.13ms
+  <testcase name="idleWorldZeroCostProfile()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.115"/>
+  <testcase name="megabaseExtremeStressProfileAndMemoryCap()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.057"/>
+  <testcase name="pathologicalEdgeCasesNeverCrashJvm()" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.003"/>
+  <testcase name="trueDisableProofAll50ModulesRealCacheReleaseAndNativeFallback(Path)" classname="me.thanhtnt2.tickrust.sandbox.ChaosStressSandboxTest" time="0.091"/>
+  <system-out><![CDATA[[TickRust Sandbox] Idle World Profile (128 rad chunks x50t + 500 FNV hashes + 128 spread push): 7.10 ms
+[TickRust v2.1.0 Megabase Stress] Total=50.63ms | HBM Rad(256c x20t)=28.58ms | MK5(50k rays)=11.71ms | Pipes128=2.21ms | Core(BitA*+Spawn+500ePush+SoAPot)=8.12ms (cram=12170)
 ]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

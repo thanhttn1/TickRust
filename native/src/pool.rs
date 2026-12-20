@@ -19,7 +19,7 @@ fn state() -> &'static RwLock<PoolState> {
     })
 }
 
-// cap burst workers so <=4C CPUs keep headroom for server/render
+// Keep <=4C CPUs inline (T=1) to avoid Rayon contention/P99 jitter (TR-AUD-102).
 pub fn default_worker_threads() -> usize {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -34,7 +34,7 @@ pub fn default_worker_threads() -> usize {
 }
 
 pub fn configured_threads() -> usize {
-    let v = CONFIGURED_THREADS.load(Ordering::Relaxed);
+    let v = CONFIGURED_THREADS.load(Ordering::Acquire);
     if v == 0 {
         default_worker_threads()
     } else {
@@ -51,13 +51,13 @@ pub fn configure_worker_threads(requested: usize) -> usize {
             .unwrap_or(4);
         requested.clamp(1, cores.clamp(1, 8))
     };
-    CONFIGURED_THREADS.store(effective, Ordering::Relaxed);
     if let Ok(mut guard) = state().write() {
         if guard.threads != effective {
-            guard.pool = None;
             guard.threads = effective;
+            guard.pool = None;
         }
     }
+    CONFIGURED_THREADS.store(effective, Ordering::Release);
     effective
 }
 
@@ -73,11 +73,10 @@ where
     let pool_arc = {
         let read = state().read().ok();
         if let Some(ref g) = read {
-            if let Some(ref p) = g.pool {
-                Some(Arc::clone(p))
-            } else {
-                None
+            if g.threads <= 1 {
+                return f();
             }
+            g.pool.as_ref().map(Arc::clone)
         } else {
             None
         }
@@ -86,6 +85,9 @@ where
         Some(p) => p,
         None => {
             if let Ok(mut w) = state().write() {
+                if w.threads <= 1 {
+                    return f();
+                }
                 if w.pool.is_none() {
                     let built = ThreadPoolBuilder::new()
                         .num_threads(w.threads)
@@ -120,6 +122,7 @@ mod tests {
     #[test]
     fn pool_runs_inline_and_multi() {
         configure_worker_threads(1);
+        assert_eq!(configured_threads(), 1);
         assert_eq!(run_burst(|| 21 + 21), 42);
         let eff = configure_worker_threads(2);
         assert!(eff >= 1);

@@ -1,8 +1,4 @@
-pub mod astar;
+pub mod bit_astar;
+pub mod bit_voxel;
 pub mod explosion;
-pub mod governor;
 pub mod potential;
-pub mod spatial;
-pub mod telemetry;
-pub mod tracker;
-pub mod voxel_grid;

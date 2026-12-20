@@ -1,7 +1,10 @@
 package me.thanhtnt2.tickrust.compat.hbm;
 
+import com.hbm.api.event.HbmEvents;
 import com.hbm.explosion.vanillant.ExplosionVNT;
 import com.hbm.explosion.vanillant.standard.BlockAllocatorStandard;
+import dev.golem.core.world.Protection;
+import dev.golem.core.world.SubLevels;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
@@ -13,14 +16,30 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.util.List;
 
 public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
     private static final Logger LOGGER = LoggerFactory.getLogger("TickRust/HBM-VNT");
+    private static final float MAX_RUST_VNT_SIZE = 26.0f;
     private static final HbmRustExplosionVntHook INSTANCE = new HbmRustExplosionVntHook();
+
+    private static final Field VNT_GATE_FIELD;
+
+    static {
+        Field f = null;
+        try {
+            f = ExplosionVNT.class.getDeclaredField("gate");
+            f.setAccessible(true);
+        } catch (Throwable ignored) {
+        }
+        VNT_GATE_FIELD = f;
+    }
 
     private volatile boolean registered = false;
 
@@ -32,19 +51,10 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
     }
 
     private synchronized void registerIfEnabled() {
-        RuntimeFlags.registerDisableCallback(TickRustModuleId.HBM_EXPLOSION_VNT_RUST, this::uninstall);
-        RuntimeFlags.registerNativeDisableCallback(this::uninstall);
-        if (!registered && RuntimeFlags.isEnabled(TickRustModuleId.HBM_EXPLOSION_VNT_RUST) && NativeBridgeLoader.isNativeActive()) {
+        if (!registered) {
             ExplosionVNT.BACKEND.register(this);
             registered = true;
             LOGGER.info("[TickRust] Registered Rust ExplosionVNT Backend on official HBM ExplosionVNT.BACKEND hook.");
-        }
-    }
-
-    public synchronized void uninstall() {
-        if (registered) {
-            ExplosionVNT.BACKEND.remove(this);
-            registered = false;
         }
     }
 
@@ -55,10 +65,16 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
         }
         if (vnt == null || !(vnt.getBlockAllocator() instanceof BlockAllocatorStandard stdAlloc)
                 || stdAlloc.erosion() != null
-                || vnt.size < 8.0f || vnt.size > 40.0f) {
+                || vnt.getBlockProcessor() == null
+                || vnt.size < 8.0f || vnt.size > MAX_RUST_VNT_SIZE) {
             return false;
         }
         if (vnt.world == null || vnt.world.isClientSide()) {
+            return false;
+        }
+        Vec3 origin = new Vec3(vnt.posX, vnt.posY, vnt.posZ);
+        if (SubLevels.isOnSubLevel(vnt.world, origin)
+                || !SubLevels.intoSubLevels(vnt.world, origin, vnt.size * 2.0).isEmpty()) {
             return false;
         }
         int resolution = Math.max(16, stdAlloc.resolution());
@@ -66,18 +82,30 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
         if (affected == null) {
             return false;
         }
+
+        Protection.Gate gate = Protection.gate(vnt.world, vnt.source, Protection.Cause.EXPLOSION);
+        if (VNT_GATE_FIELD != null) {
+            try {
+                VNT_GATE_FIELD.set(vnt, gate);
+            } catch (Throwable ignored) {
+            }
+        }
+        gate.removeDenied(affected);
+        vnt.affectedBlockPositions = List.copyOf(affected);
+
         var entityProc = vnt.getEntityProcessor();
         var playerProc = vnt.getPlayerProcessor();
         var blockProc = vnt.getBlockProcessor();
         var sfxArr = vnt.getSFX();
-        if (entityProc != null) {
-            var hitPlayers = entityProc.process(vnt, vnt.world, vnt.posX, vnt.posY, vnt.posZ, vnt.size);
-            if (playerProc != null && hitPlayers != null) {
-                playerProc.process(vnt, vnt.world, vnt.posX, vnt.posY, vnt.posZ, hitPlayers);
-            }
+        boolean doEntities = entityProc != null && playerProc != null;
+
+        java.util.HashMap<net.minecraft.world.entity.player.Player, Vec3> hitPlayers = null;
+        if (doEntities) {
+            hitPlayers = entityProc.process(vnt, vnt.world, vnt.posX, vnt.posY, vnt.posZ, vnt.size);
         }
-        if (blockProc != null) {
-            blockProc.process(vnt, vnt.world, vnt.posX, vnt.posY, vnt.posZ, affected);
+        blockProc.process(vnt, vnt.world, vnt.posX, vnt.posY, vnt.posZ, affected);
+        if (doEntities && hitPlayers != null) {
+            playerProc.process(vnt, vnt.world, vnt.posX, vnt.posY, vnt.posZ, hitPlayers);
         }
         if (sfxArr != null) {
             for (var fx : sfxArr) {
@@ -86,10 +114,14 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
                 }
             }
         }
+        HbmEvents.explosion(vnt.world, vnt.posX, vnt.posY, vnt.posZ, vnt.size, vnt.exploder, "vnt", vnt);
         return true;
     }
 
     public static ObjectOpenHashSet<BlockPos> allocateWithRust(Level level, double ox, double oy, double oz, float size, int resolution) {
+        if (size > MAX_RUST_VNT_SIZE) {
+            return null;
+        }
         int maxReach = (int) Math.ceil(size * 1.3f / 0.22500001f * 0.3f) + 2;
         int minX = (int) Math.floor(ox) - maxReach;
         int minY = Math.max(level.getMinBuildHeight(), (int) Math.floor(oy) - maxReach);
@@ -126,7 +158,7 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
             in.putInt(48, resolution);
             in.putInt(52, rayCount);
 
-            RandomSource rng = level.random;
+            RandomSource rng = level.getRandom();
             for (int i = 0; i < rayCount; i++) {
                 in.putFloat(56 + i * 4, size * (0.7f + rng.nextFloat() * 0.6f));
             }
@@ -143,10 +175,10 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
                         BlockState bs = level.getBlockState(pos);
                         FluidState fs = bs.getFluidState();
                         if (bs.isAir() && fs.isEmpty()) {
-                            in.putFloat(zBase + lx * 4, -1.0f);
+                            in.putFloat(zBase + lx * 4, Float.NaN);
                         } else {
-                            @SuppressWarnings("deprecation")
-                            float res = Math.max(bs.getBlock().getExplosionResistance(), fs.getExplosionResistance());
+                            float blockRes = safeBlockResistance(level, pos, bs);
+                            float res = Math.max(blockRes, fs.getExplosionResistance());
                             in.putFloat(zBase + lx * 4, (res + 0.3f) * 0.3f);
                         }
                     }
@@ -165,6 +197,15 @@ public final class HbmRustExplosionVntHook implements ExplosionVNT.Backend {
                 set.add(new BlockPos(minX + lx, minY + ly, minZ + lz));
             }
             return set;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static float safeBlockResistance(Level level, BlockPos pos, BlockState bs) {
+        try {
+            return bs.getExplosionResistance(level, pos, null);
+        } catch (Throwable ignored) {
+            return bs.getBlock().getExplosionResistance();
         }
     }
 }

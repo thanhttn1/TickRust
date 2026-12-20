@@ -1,5 +1,6 @@
 package me.thanhtnt2.tickrust.core;
 
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.api.TickRustMetricsSnapshot;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
@@ -37,7 +38,7 @@ public final class TickRustDiagnostics {
         long pooledBytes = DirectBufferPool.pooledBytesEstimate();
 
         StringBuilder sb = new StringBuilder(4096);
-        sb.append("=== TickRust 2.0.0 Diagnostic Report ===\n");
+        sb.append("=== TickRust ").append(TickRust.VERSION).append(" Diagnostic Report ===\n");
         sb.append("Timestamp: ").append(LocalDateTime.now()).append("\n");
         sb.append("Log Level: ").append(RuntimeFlags.getLogLevel()).append(" | Master: ")
                 .append(RuntimeFlags.isMasterEnabled() ? "ON" : "OFF").append("\n\n");
@@ -53,7 +54,7 @@ public final class TickRustDiagnostics {
         sb.append(String.format("  OffHeap Split: RustArena=%d KiB | JavaPinned=%d KiB | JavaPooled=%d KiB | Total=%d KiB\n\n",
                 rustBytes / 1024L, pinnedBytes / 1024L, pooledBytes / 1024L, (rustBytes + pinnedBytes + pooledBytes) / 1024L));
 
-        sb.append("[Adaptive MSPT Governor]\n");
+        sb.append("[Adaptive MSPT Governor (Pure Java)]\n");
         sb.append(String.format("  Enabled=%s | Profile=%s | Pressure=%s | EWMA=%.2f ms | P95=%.2f ms\n",
                 gov.enabled() ? "ON" : "OFF", RuntimeFlags.getGovernorProfile(), gov.pressureName(),
                 gov.ewmaMspt(), gov.p95Mspt()));
@@ -65,7 +66,7 @@ public final class TickRustDiagnostics {
                 gov.tier2Stride(), gov.tier3Stride(),
                 gov.throttledBeTicks(), gov.throttledEntityTicks(), gov.protectedTier0Ticks()));
 
-        sb.append("[Core Module Telemetry & Rust HDR Latency]\n");
+        sb.append("[Core Module Telemetry & Pure-Java HDR Latency]\n");
         List<CoreBlockEntityClusterEngine.ModuleStats> stats = CoreBlockEntityClusterEngine.snapshotModuleStats();
         if (stats.isEmpty()) {
             sb.append("  (No module samples recorded yet)\n");
@@ -101,7 +102,7 @@ public final class TickRustDiagnostics {
             List<CoreBlockEntityClusterEngine.ProfileEntry> topBes
     ) {
         StringBuilder sb = new StringBuilder(4096);
-        sb.append("=== TickRust 2.0.0 Live Profile Report ===\n");
+        sb.append("=== TickRust ").append(TickRust.VERSION).append(" Live Profile Report ===\n");
         sb.append(String.format("Timestamp: %s | Duration: %.2fs | Ticks: %d (%.1f TPS)\n\n",
                 LocalDateTime.now(), durationSeconds, ticksSampled,
                 durationSeconds > 0.0 ? ticksSampled / durationSeconds : 0.0));
@@ -130,8 +131,8 @@ public final class TickRustDiagnostics {
         long pooledKiB = DirectBufferPool.pooledBytesEstimate() / 1024L;
 
         List<String> lines = new ArrayList<>();
-        lines.add(String.format("[TickRust 2.0.0] Native=%s (%s ABI=%d AVX2=%s) | OffHeap=%dKiB (Rust=%d Pin=%d Pool=%d)",
-                m.nativeStatus(), m.platform(), m.abiVersion(), m.hasAvx2(),
+        lines.add(String.format("[TickRust %s] Native=%s (%s ABI=%d AVX2=%s) | OffHeap=%dKiB (Rust=%d Pin=%d Pool=%d)",
+                TickRust.VERSION, m.nativeStatus(), m.platform(), m.abiVersion(), m.hasAvx2(),
                 rustKiB + pinnedKiB + pooledKiB, rustKiB, pinnedKiB, pooledKiB));
         lines.add(String.format("  Governor=%s (%s, %s, EWMA=%.2fms P95=%.2fms T2(std)=1/%d T3(far)=1/%d | Skipped BE=%d Ent=%d T0=%d)",
                 gov.enabled() ? "ON" : "OFF", RuntimeFlags.getGovernorProfile(), gov.pressureName(),
@@ -190,28 +191,40 @@ public final class TickRustDiagnostics {
                 warnings.add("Adaptive MSPT Governor enabled alongside " + overlap + " — avoid double entity/BE throttling.");
             }
         }
-        if (TickRustModuleId.isModLoadedSafe("fluidlogged") && TickRustModuleId.isModLoadedSafe("flowing_fluids")) {
-            warnings.add("fluidlogged + flowing_fluids detected: TickRust auto-stands-down FlowingFluidTickFastPath for FluidLogged safety.");
+        if (TickRustModuleId.isModLoadedSafe("c2me")
+                || TickRustModuleId.isModLoadedSafe("c2me_rewrites_chunk_system")) {
+            warnings.add("C2ME detected: Core async .poi prefetch auto-stands-down cleanly; off-thread chunk sync invalidation active.");
+        }
+        if (TickRustModuleId.isModLoadedSafe("doespotatotick")) {
+            warnings.add("DoesPotatoTick detected: Safety-entity guard & Governor freeze synergy active (frozen entities wake cleanly).");
+        }
+        if (TickRustModuleId.isModLoadedSafe("fluidlogged")) {
+            warnings.add("FluidLogged detected: RandomTick skip & FlowingFluidTickFastPath auto-stand-down for FluidLogged safety.");
         }
         if (TickRustModuleId.isModLoadedSafe("clumps")) {
             warnings.add("Clumps detected: TickRust XP orb spatial merge auto-stands-down cleanly to Clumps.");
+        }
+        if (TickRustModuleId.isModLoadedSafe("getittogetherdrops")) {
+            warnings.add("GetItTogetherDrops detected: TickRust item entity merge auto-stands-down cleanly.");
         }
         return warnings;
     }
 
     public static String governorOverlapSummary() {
-        boolean hasIo = TickRustModuleId.isModLoadedSafe("immersive_optimization");
-        boolean hasScAr = isServerCoreActivationRangeEnabled();
-        if (hasIo && hasScAr) {
-            return "immersive_optimization + servercore (activation_range)";
+        List<String> overlaps = new ArrayList<>(4);
+        if (TickRustModuleId.isModLoadedSafe("immersive_optimization")) {
+            overlaps.add("immersive_optimization");
         }
-        if (hasIo) {
-            return "immersive_optimization";
+        if (isServerCoreActivationRangeEnabled()) {
+            overlaps.add("servercore (activation_range)");
         }
-        if (hasScAr) {
-            return "servercore (activation_range)";
+        if (TickRustModuleId.isModLoadedSafe("doespotatotick")) {
+            overlaps.add("doespotatotick");
         }
-        return "";
+        if (TickRustModuleId.isModLoadedSafe("collections_of_optimizations")) {
+            overlaps.add("collections_of_optimizations");
+        }
+        return String.join(" + ", overlaps);
     }
 
     public static boolean isMutRadiationTakeoverActive() {
@@ -285,8 +298,10 @@ public final class TickRustDiagnostics {
         } catch (Throwable ignored) {
         }
         String[] eco = new String[]{
-                "forgerust", "modernfix", "ferritecore", "sodium", "jasione",
-                "lithium", "servercore", "collections_of_optimizations",
+                "forgerust", "modernfix", "ferritecore", "sodium", "iris", "jasione",
+                "lithium", "c2me", "doespotatotick", "scalablelux",
+                "toms_storage_star_optimized", "getittogetherdrops",
+                "servercore", "collections_of_optimizations",
                 "immersive_optimization", "clumps", "krypton_fnp", "fluidlogged"
         };
         for (String id : eco) {

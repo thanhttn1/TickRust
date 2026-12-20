@@ -1,6 +1,7 @@
 package me.thanhtnt2.tickrust.mixin.compat.mobs;
 
 import divinerpg.events.Ticker;
+import divinerpg.registries.TagRegistry;
 import me.thanhtnt2.tickrust.compat.mobs.DivineRpgCache;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
@@ -33,6 +34,9 @@ public abstract class DivineRpgTickerMixin {
         ItemStack stack = itemEntity.getItem();
         if (stack.isEmpty()) {
             ci.cancel();
+            return;
+        }
+        if (stack.is(TagRegistry.CLOCKS)) {
             return;
         }
         if (event.getLevel() instanceof ServerLevel serverLevel

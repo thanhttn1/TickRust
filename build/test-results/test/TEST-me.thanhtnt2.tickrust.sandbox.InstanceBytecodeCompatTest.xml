@@ -1,19 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:25:43.254Z" hostname="DESKTOP-HR0UAJU" time="226.673">
+<testsuite name="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T19:52:49.416Z" hostname="DESKTOP-HR0UAJU" time="14.074">
   <properties/>
-  <testcase name="everyMixinTargetVerifiedPerInstanceAcrossAll3Instances(Path)" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="154.494"/>
-  <testcase name="jasione110BytecodeSafetyAuditAllCompiledClasses()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="3.501"/>
-  <testcase name="apiBoundaryAndYaclClientIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.003"/>
-  <testcase name="mixinsJsonAndPluginRulesStay1To1AndAllClassesExist()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.043"/>
-  <testcase name="mixinPackageStrictIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.028"/>
-  <testcase name="optimizationModEcosystemCoexistenceAuditAcrossAll3Instances(Path)" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="68.599"/>
-  <system-out><![CDATA[[TickRust Per-Instance ASM :: ntm-1-21-1] 56/91 mixins applied across 248 mod JARs (264 modIds): 80 @Inject, 1 @WrapWithCondition, 55 @Shadow, 2 @At(INVOKE), 0 failures.
-[TickRust Per-Instance ASM :: create-only] 60/91 mixins applied across 265 mod JARs (293 modIds): 99 @Inject, 1 @WrapWithCondition, 66 @Shadow, 1 @At(INVOKE), 0 failures.
-[TickRust Per-Instance ASM :: industrialization-hard-part-3] 51/91 mixins applied across 328 mod JARs (346 modIds): 80 @Inject, 1 @WrapWithCondition, 49 @Shadow, 2 @At(INVOKE), 0 failures.
-[TickRust Jasione 1.1.0 Audit] Scanned 192 compiled classes: 0 violations.
-[TickRust Bytecode Audit] Verified 1-to-1 sync for 91 mixins.
-[TickRust Mixin Isolation Audit] Scanned 91 classes in me.thanhtnt2.tickrust.mixin.*: 0 violations.
-[TickRust Ecosystem Audit] Scanned 52 optimization/compat JARs across 3 instances: 252 safe shared vanilla targets, 5 disjoint-method compat shares, 0 exclusive method collisions.
+  <testcase name="jasione6Of6FullBytecodeAuditAllCompiledClasses()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.142"/>
+  <testcase name="everyMixin98Of98StrictAsmVerifiedAcrossAll3InstancesPlusC2meAndDoesPotatoTick(Path)" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="6.705"/>
+  <testcase name="fullPackageBoundaryDedicatedServerAndZeroEagerCompatRefsAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.107"/>
+  <testcase name="pluginShouldApplyMixinLithiumDefaultOnVsOptInC2meDptForgeRustAndEcosystemRules(Path)" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.027"/>
+  <testcase name="mixinPackageStrictIsolationAudit()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.035"/>
+  <testcase name="ecosystemCoexistence24Of24CaoBlacklistC2meJijAndZeroDestructiveMixins(Path)" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="7.04"/>
+  <testcase name="mixinsJsonAndPluginRulesStay1To1AndDeletedMixinsAbsent()" classname="me.thanhtnt2.tickrust.sandbox.InstanceBytecodeCompatTest" time="0.004"/>
+  <system-out><![CDATA[[TickRust Jasione 6/6 Audit] Scanned 232 compiled classes: 0 violations.
+[TickRust Strict ASM :: ntm-1-21-1] 60/98 mixins applied across 248 mod JARs (271 modIds): 86 @Inject, 1 @Wrap*, 70 @Shadow/@Accessor, 4 @At(INVOKE/FIELD/NEW), 0 failures.
+[TickRust Strict ASM :: create-only] 64/98 mixins applied across 265 mod JARs (338 modIds): 105 @Inject, 1 @Wrap*, 77 @Shadow/@Accessor, 2 @At(INVOKE/FIELD/NEW), 0 failures.
+[TickRust Strict ASM :: industrialization-hard-part-3] 54/98 mixins applied across 328 mod JARs (353 modIds): 86 @Inject, 0 @Wrap*, 61 @Shadow/@Accessor, 3 @At(INVOKE/FIELD/NEW), 0 failures.
+[TickRust Boundary & Server Isolation Audit] Scanned 232 classes: 0 violations.
+[02:52:56] [Test worker/INFO] [TickRust/MixinPlugin/]: [TickRust] MixinPlugin loaded (master=true, rules=98, ecosystemMods=0, logLevel=NORMAL).
+[TickRust Deep Ecosystem Audit] Scanned 63 optimization/compat JARs (4965 mixin nodes incl. JiJ), 24/24 CAO clean, 0 collisions.
+[TickRust Bytecode Audit] Verified 1-to-1 sync for 98 mixins.
 ]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

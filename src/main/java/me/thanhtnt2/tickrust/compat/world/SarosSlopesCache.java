@@ -25,9 +25,11 @@ public final class SarosSlopesCache {
     private static final byte STATE_HAS_SLOPE = 2;
     private static final Predicate<BlockState> IS_SLOPE = bs -> bs.getBlock() instanceof SlopeBlock;
 
+    private record LastSlopeSlot(WeakReference<ServerLevel> levelRef, Long2ByteOpenHashMap map) {
+    }
+
     private static final Map<ServerLevel, Long2ByteOpenHashMap> LEVEL_SECTIONS = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastLevelRef;
-    private static Long2ByteOpenHashMap lastMap;
+    private static volatile LastSlopeSlot lastSlot;
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_SAROSSLOPES, SarosSlopesCache::clearAll);
@@ -43,8 +45,7 @@ public final class SarosSlopesCache {
     public static void clearAll() {
         synchronized (LEVEL_SECTIONS) {
             LEVEL_SECTIONS.clear();
-            lastLevelRef = null;
-            lastMap = null;
+            lastSlot = null;
         }
     }
 
@@ -54,10 +55,9 @@ public final class SarosSlopesCache {
         }
         synchronized (LEVEL_SECTIONS) {
             LEVEL_SECTIONS.remove(level);
-            WeakReference<ServerLevel> ref = lastLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastLevelRef = null;
-                lastMap = null;
+            LastSlopeSlot slot = lastSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastSlot = null;
             }
         }
     }
@@ -179,27 +179,23 @@ public final class SarosSlopesCache {
     }
 
     private static Long2ByteOpenHashMap getMapIfPresent(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            return lastMap;
+        LastSlopeSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (LEVEL_SECTIONS) {
             Long2ByteOpenHashMap map = LEVEL_SECTIONS.get(level);
             if (map != null) {
-                lastLevelRef = new WeakReference<>(level);
-                lastMap = map;
+                lastSlot = new LastSlopeSlot(new WeakReference<>(level), map);
             }
             return map;
         }
     }
 
     private static Long2ByteOpenHashMap getOrCreateMap(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            Long2ByteOpenHashMap m = lastMap;
-            if (m != null) {
-                return m;
-            }
+        LastSlopeSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (LEVEL_SECTIONS) {
             Long2ByteOpenHashMap map = LEVEL_SECTIONS.get(level);
@@ -208,8 +204,7 @@ public final class SarosSlopesCache {
                 map.defaultReturnValue(STATE_UNKNOWN);
                 LEVEL_SECTIONS.put(level, map);
             }
-            lastLevelRef = new WeakReference<>(level);
-            lastMap = map;
+            lastSlot = new LastSlopeSlot(new WeakReference<>(level), map);
             return map;
         }
     }

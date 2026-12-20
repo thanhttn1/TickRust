@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.api.TickRustMetricsSnapshot;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustCommonConfig;
@@ -36,6 +37,8 @@ public final class TickRustCommand {
     private static final SuggestionProvider<CommandSourceStack> STATE_SUGGESTIONS = (ctx, builder) -> {
         builder.suggest("on");
         builder.suggest("off");
+        builder.suggest("true");
+        builder.suggest("false");
         return builder.buildFuture();
     };
 
@@ -58,8 +61,10 @@ public final class TickRustCommand {
                     long rustKiB = TickRustNative.nativeArenaBytesEstimate() / 1024L;
                     long pinKiB = PinnedDirectBuffer.totalPinnedBytes() / 1024L;
                     long poolKiB = DirectBufferPool.pooledBytesEstimate() / 1024L;
+                    String ecoTag = buildEcoTag();
                     String msg = String.format(
-                            "[TickRust 2.0.0] Native=%s (%s ABI=%d AVX2=%s) | Threads=%d | Handles=%d | OffHeap=%dKiB (R=%d P=%d B=%d) | Gov=%s(%s %.1fms) | Log=%s | Panics=%d | Modules=%d/%d",
+                            "[TickRust %s] Native=%s (%s ABI=%d AVX2=%s) | Threads=%d | Handles=%d | OffHeap=%dKiB (R=%d P=%d B=%d) | Gov=%s(%s %.1fms) | Log=%s | Panics=%d | Modules=%d/%d%s",
+                            TickRust.VERSION,
                             m.nativeStatus(),
                             m.platform(),
                             m.abiVersion(),
@@ -76,12 +81,14 @@ public final class TickRustCommand {
                             RuntimeFlags.getLogLevel(),
                             m.caughtRustPanics(),
                             m.enabledRuntimeModules(),
-                            m.totalModules()
+                            m.totalModules(),
+                            ecoTag
                     );
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
                 }))
                 .then(Commands.literal("mode")
+                        .requires(src -> src.hasPermission(3))
                         .then(Commands.literal("native").executes(ctx -> {
                             RuntimeFlags.setNativeEnabled(true);
                             NativeBridgeLoader.init();
@@ -102,6 +109,7 @@ public final class TickRustCommand {
                             return 1;
                         })))
                 .then(Commands.literal("loglevel")
+                        .requires(src -> src.hasPermission(3))
                         .then(Commands.argument("level", StringArgumentType.word())
                                 .suggests(LOG_LEVEL_SUGGESTIONS)
                                 .executes(ctx -> {
@@ -129,20 +137,23 @@ public final class TickRustCommand {
                             }
                             return 1;
                         })
-                        .then(Commands.literal("dump").executes(ctx -> {
-                            for (String line : TickRustDiagnostics.buildCompactChatLines()) {
-                                ctx.getSource().sendSuccess(() -> Component.literal(line), false);
-                            }
-                            Path dumped = TickRustDiagnostics.dumpDiagnosticsReport();
-                            if (dumped != null) {
-                                ctx.getSource().sendSuccess(() -> Component.literal("[TickRust] Full diagnostic report written to: " + dumped), false);
-                            } else {
-                                ctx.getSource().sendFailure(Component.literal("[TickRust] Failed to write diagnostic report."));
-                                return 0;
-                            }
-                            return 1;
-                        })))
+                        .then(Commands.literal("dump")
+                                .requires(src -> src.hasPermission(3))
+                                .executes(ctx -> {
+                                    for (String line : TickRustDiagnostics.buildCompactChatLines()) {
+                                        ctx.getSource().sendSuccess(() -> Component.literal(line), false);
+                                    }
+                                    Path dumped = TickRustDiagnostics.dumpDiagnosticsReport();
+                                    if (dumped != null) {
+                                        ctx.getSource().sendSuccess(() -> Component.literal("[TickRust] Full diagnostic report written to: " + dumped), false);
+                                    } else {
+                                        ctx.getSource().sendFailure(Component.literal("[TickRust] Failed to write diagnostic report."));
+                                        return 0;
+                                    }
+                                    return 1;
+                                })))
                 .then(Commands.literal("profile")
+                        .requires(src -> src.hasPermission(3))
                         .executes(ctx -> startProfileCommand(ctx.getSource(), 15))
                         .then(Commands.literal("stop").executes(ctx -> {
                             CoreBlockEntityClusterEngine.ProfileCompletion done = CoreBlockEntityClusterEngine.stopProfile();
@@ -156,6 +167,7 @@ public final class TickRustCommand {
                         .then(Commands.argument("seconds", IntegerArgumentType.integer(1, 300))
                                 .executes(ctx -> startProfileCommand(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "seconds")))))
                 .then(Commands.literal("toggle")
+                        .requires(src -> src.hasPermission(3))
                         .then(Commands.argument("module", StringArgumentType.word())
                                 .suggests(MODULE_SUGGESTIONS)
                                 .then(Commands.argument("state", StringArgumentType.word())
@@ -163,7 +175,13 @@ public final class TickRustCommand {
                                         .executes(ctx -> {
                                             String modKey = StringArgumentType.getString(ctx, "module");
                                             String stateStr = StringArgumentType.getString(ctx, "state");
-                                            boolean on = "on".equalsIgnoreCase(stateStr) || "true".equalsIgnoreCase(stateStr);
+                                            Boolean parsedState = parseToggleState(stateStr);
+                                            if (parsedState == null) {
+                                                ctx.getSource().sendFailure(Component.literal(
+                                                        "[TickRust] Invalid toggle state '" + stateStr + "' (expected on|off|true|false)."));
+                                                return 0;
+                                            }
+                                            boolean on = parsedState;
                                             if ("all".equalsIgnoreCase(modKey)) {
                                                 RuntimeFlags.setMasterEnabled(on);
                                                 TickRustStartupConfig.get().setMasterEnabled(on);
@@ -213,13 +231,47 @@ public final class TickRustCommand {
                 })));
     }
 
+    public static Boolean parseToggleState(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        if ("on".equalsIgnoreCase(raw) || "true".equalsIgnoreCase(raw)) {
+            return Boolean.TRUE;
+        }
+        if ("off".equalsIgnoreCase(raw) || "false".equalsIgnoreCase(raw)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static String buildEcoTag() {
+        StringBuilder sb = null;
+        if (TickRustModuleId.isModLoadedSafe("lithium")) {
+            sb = appendEco(sb, "Lithium");
+        }
+        if (TickRustModuleId.isModLoadedSafe("c2me")) {
+            sb = appendEco(sb, "C2ME");
+        }
+        if (TickRustModuleId.isModLoadedSafe("doespotatotick")) {
+            sb = appendEco(sb, "DoesPotatoTick");
+        }
+        return sb == null ? "" : " | Eco=[" + sb + "]";
+    }
+
+    private static StringBuilder appendEco(StringBuilder sb, String name) {
+        if (sb == null) {
+            return new StringBuilder(name);
+        }
+        return sb.append(',').append(name);
+    }
+
     private static int startProfileCommand(CommandSourceStack source, int seconds) {
         boolean started = CoreBlockEntityClusterEngine.startProfile(seconds, completion -> sendProfileSummary(source, completion));
         if (!started) {
             source.sendFailure(Component.literal("[TickRust] Profile already running (use /tickrust profile stop)."));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("[TickRust] Started live profiler for " + seconds + "s..."), false);
+        source.sendSuccess(() -> Component.literal("[TickRust] Started live Pure-Java BE/HDR profiler for " + seconds + "s..."), false);
         return 1;
     }
 

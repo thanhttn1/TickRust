@@ -7,10 +7,12 @@ import me.thanhtnt2.tickrust.nativebridge.PinnedDirectBuffer;
 import me.thanhtnt2.tickrust.nativebridge.TickRustNative;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.EntityBasedExplosionDamageCalculator;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
 
 import java.nio.ByteBuffer;
@@ -19,13 +21,13 @@ import java.util.Optional;
 
 public final class CoreExplosionDdaEngine {
     public static final int RAY_COUNT = 1352;
-    private static final int MAX_DIM = 48;
+    private static final int MAX_DIM = 64;
     private static final int HDR_SLOT_EXPLOSION = 4;
 
     private static final ThreadLocal<PinnedDirectBuffer> IN_BUF =
-            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(512 * 1024));
+            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(1024 * 1024));
     private static final ThreadLocal<PinnedDirectBuffer> OUT_BUF =
-            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(512 * 1024));
+            ThreadLocal.withInitial(() -> new PinnedDirectBuffer(1024 * 1024));
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.CORE_EXPLOSION_DDA, CoreExplosionDdaEngine::releaseBuffers);
@@ -53,13 +55,19 @@ public final class CoreExplosionDdaEngine {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_EXPLOSION_DDA)) {
             return false;
         }
-        if (!NativeBridgeLoader.isNativeActive()) {
+        if (!NativeBridgeLoader.isNativeActive() || level == null) {
             return false;
         }
-        if (calculator == null || calculator.getClass() != ExplosionDamageCalculator.class) {
+        if (level.getClass().getName().contains("SubLevel")) {
             return false;
         }
-        if (radius < 3.0f || radius > 16.0f || !Double.isFinite(originX) || !Double.isFinite(originY) || !Double.isFinite(originZ)) {
+        if (calculator == null
+                || (calculator.getClass() != ExplosionDamageCalculator.class
+                && calculator.getClass() != EntityBasedExplosionDamageCalculator.class)) {
+            return false;
+        }
+        if (radius < 3.0f || radius > 16.0f
+                || !Double.isFinite(originX) || !Double.isFinite(originY) || !Double.isFinite(originZ)) {
             return false;
         }
 
@@ -89,68 +97,112 @@ public final class CoreExplosionDdaEngine {
         int inBytes = resOff + total * 4;
         int outBytes = total * 4;
 
-        ByteBuffer in = IN_BUF.get().ensureCapacity(inBytes);
-        ByteBuffer out = OUT_BUF.get().ensureCapacity(outBytes);
-
-        in.putDouble(0, originX);
-        in.putDouble(8, originY);
-        in.putDouble(16, originZ);
-        in.putInt(24, minX);
-        in.putInt(28, minY);
-        in.putInt(32, minZ);
-        in.putInt(36, sx);
-        in.putInt(40, sy);
-        in.putInt(44, sz);
-
-        RandomSource rng = level.random;
-        for (int i = 0; i < RAY_COUNT; i++) {
-            in.putFloat(48 + i * 4, radius * (0.7f + rng.nextFloat() * 0.6f));
-        }
-
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        int strideY = sx * sz;
-        for (int ly = 0; ly < sy; ly++) {
-            int wy = minY + ly;
-            int yBase = resOff + ly * strideY * 4;
-            for (int lz = 0; lz < sz; lz++) {
-                int wz = minZ + lz;
-                int zBase = yBase + lz * sx * 4;
-                for (int lx = 0; lx < sx; lx++) {
-                    int wx = minX + lx;
-                    cursor.set(wx, wy, wz);
-                    BlockState bs = level.getBlockState(cursor);
-                    FluidState fs = bs.getFluidState();
-                    if (bs.isAir() && fs.isEmpty()) {
-                        in.putFloat(zBase + lx * 4, -1.0f);
-                    } else {
-                        Optional<Float> res = calculator.getBlockExplosionResistance(explosion, level, cursor, bs, fs);
-                        float att = res.isPresent() ? (res.get() + 0.3f) * 0.3f : -1.0f;
-                        in.putFloat(zBase + lx * 4, att);
-                    }
-                }
+        int minCx = minX >> 4;
+        int maxCx = maxX >> 4;
+        int minCz = minZ >> 4;
+        int maxCz = maxZ >> 4;
+        int chunkSpanX = maxCx - minCx + 1;
+        int chunkSpanZ = maxCz - minCz + 1;
+        LevelChunk[] chunkCache = new LevelChunk[chunkSpanX * chunkSpanZ];
+        for (int cz = minCz; cz <= maxCz; cz++) {
+            int row = (cz - minCz) * chunkSpanX;
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                chunkCache[row + (cx - minCx)] = level.getChunkSource().getChunkNow(cx, cz);
             }
         }
 
-        int destroyed = TickRustNative.nativeCoreExplosionDda(in, inBytes, out, outBytes);
-        if (telemetry) {
-            CoreBlockEntityClusterEngine.recordModuleCall(
-                    TickRustModuleId.CORE_EXPLOSION_DDA,
-                    destroyed >= 0,
-                    destroyed < 0,
-                    false,
-                    System.nanoTime() - t0,
-                    HDR_SLOT_EXPLOSION
-            );
-        }
-        if (destroyed < 0) {
-            return false;
-        }
-        for (int i = 0; i < destroyed; i++) {
-            int packed = out.getInt(i * 4);
-            int lx = packed & 0xFF;
-            int ly = (packed >>> 8) & 0xFF;
-            int lz = (packed >>> 16) & 0xFF;
-            outToBlow.add(new BlockPos(minX + lx, minY + ly, minZ + lz));
+        int destroyed;
+        try (PinnedDirectBuffer.Lease inLease = IN_BUF.get().acquire(inBytes);
+             PinnedDirectBuffer.Lease outLease = OUT_BUF.get().acquire(outBytes)) {
+            ByteBuffer in = inLease.buffer();
+            ByteBuffer out = outLease.buffer();
+
+            in.putDouble(0, originX);
+            in.putDouble(8, originY);
+            in.putDouble(16, originZ);
+            in.putInt(24, minX);
+            in.putInt(28, minY);
+            in.putInt(32, minZ);
+            in.putInt(36, sx);
+            in.putInt(40, sy);
+            in.putInt(44, sz);
+
+            RandomSource rng = level.random;
+            for (int i = 0; i < RAY_COUNT; i++) {
+                in.putFloat(48 + i * 4, radius * (0.7f + rng.nextFloat() * 0.6f));
+            }
+
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            int strideY = sx * sz;
+            for (int ly = 0; ly < sy; ly++) {
+                int wy = minY + ly;
+                int yBase = resOff + ly * strideY * 4;
+                for (int lz = 0; lz < sz; lz++) {
+                    int wz = minZ + lz;
+                    int zBase = yBase + lz * sx * 4;
+                    int cRow = ((wz >> 4) - minCz) * chunkSpanX;
+                    for (int lx = 0; lx < sx; lx++) {
+                        int wx = minX + lx;
+                        LevelChunk chunk = chunkCache[cRow + ((wx >> 4) - minCx)];
+                        if (chunk == null) {
+                            in.putFloat(zBase + lx * 4, Float.POSITIVE_INFINITY);
+                            continue;
+                        }
+                        cursor.set(wx, wy, wz);
+                        BlockState bs = chunk.getBlockState(cursor);
+                        FluidState fs = bs.getFluidState();
+                        if (bs.isAir() && fs.isEmpty()) {
+                            in.putFloat(zBase + lx * 4, Float.NaN);
+                        } else {
+                            Optional<Float> res = calculator.getBlockExplosionResistance(explosion, level, cursor, bs, fs);
+                            if (res.isPresent()) {
+                                float att = (res.get() + 0.3f) * 0.3f;
+                                if (att == Float.NEGATIVE_INFINITY) {
+                                    att = -Float.MAX_VALUE;
+                                }
+                                in.putFloat(zBase + lx * 4, att);
+                            } else {
+                                in.putFloat(zBase + lx * 4, Float.NaN);
+                            }
+                        }
+                    }
+                }
+            }
+
+            TickRustNative.checkReadableDirect(in);
+            TickRustNative.checkWritableDirect(out);
+            destroyed = TickRustNative.nativeCoreExplosionDda(in, inBytes, out, outBytes);
+            if (telemetry) {
+                CoreBlockEntityClusterEngine.recordModuleCall(
+                        TickRustModuleId.CORE_EXPLOSION_DDA,
+                        destroyed >= 0,
+                        destroyed < 0,
+                        false,
+                        System.nanoTime() - t0,
+                        HDR_SLOT_EXPLOSION
+                );
+            }
+            if (destroyed < 0) {
+                return false;
+            }
+            for (int i = 0; i < destroyed; i++) {
+                int packed = out.getInt(i * 4);
+                int lx = packed & 0xFF;
+                int ly = (packed >>> 8) & 0xFF;
+                int lz = (packed >>> 16) & 0xFF;
+                int wx = minX + lx;
+                int wy = minY + ly;
+                int wz = minZ + lz;
+                LevelChunk chunk = chunkCache[((wz >> 4) - minCz) * chunkSpanX + ((wx >> 4) - minCx)];
+                if (chunk == null) {
+                    continue;
+                }
+                BlockPos pos = new BlockPos(wx, wy, wz);
+                BlockState bs = chunk.getBlockState(pos);
+                if (calculator.shouldBlockExplode(explosion, level, pos, bs, radius)) {
+                    outToBlow.add(pos);
+                }
+            }
         }
         return true;
     }
@@ -193,7 +245,7 @@ public final class CoreExplosionDdaEngine {
                         }
                         int idx = lx + sx * lz + strideY * ly;
                         float a = atten[idx];
-                        if (a >= 0.0f) {
+                        if (!Float.isNaN(a)) {
                             f -= a;
                             if (f > 0.0f) {
                                 blown[idx] = true;

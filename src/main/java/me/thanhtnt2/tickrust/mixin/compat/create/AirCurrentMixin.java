@@ -37,6 +37,7 @@ public abstract class AirCurrentMixin {
             return;
         }
         if (this.source != null && this.source.getSpeed() == 0.0f) {
+            this.caughtEntities.clear();
             ci.cancel();
         }
     }

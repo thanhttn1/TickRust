@@ -19,14 +19,18 @@ public abstract class TileEntityDysonReceiverMixin {
             cancellable = true
     )
     private static void tickrust$cachedOcclusionHead(Level level, BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ORBITAL_AND_MACHINES) || level == null || pos == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ORBITAL_AND_MACHINES)
+                || level == null
+                || level.isClientSide()
+                || pos == null) {
             return;
         }
         long now = level.getGameTime();
         long packed = NtmSpaceCaches.getDysonOcclusion(level, pos.asLong());
         if (packed != Long.MIN_VALUE) {
             long cachedTick = packed >>> 1;
-            if ((now - cachedTick) < 20L) {
+            long dt = now - cachedTick;
+            if (dt >= 0L && dt < 20L) {
                 cir.setReturnValue((packed & 1L) != 0L);
             }
         }
@@ -37,7 +41,10 @@ public abstract class TileEntityDysonReceiverMixin {
             at = @At("RETURN")
     )
     private static void tickrust$cachedOcclusionStore(Level level, BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-        if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ORBITAL_AND_MACHINES) || level == null || pos == null) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_ORBITAL_AND_MACHINES)
+                || level == null
+                || level.isClientSide()
+                || pos == null) {
             return;
         }
         Boolean res = cir.getReturnValue();

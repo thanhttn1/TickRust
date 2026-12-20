@@ -21,16 +21,16 @@ public abstract class PollutionHandlerMixin {
             ci.cancel();
             return;
         }
-        boolean anyDiffusible = false;
+        boolean anyActive = false;
         for (PollutionSavedData.PollutionData pd : data.pollution.values()) {
             if (pd != null && pd.pollution != null && pd.pollution.length >= 3) {
-                if (pd.pollution[0] > 10.0f || pd.pollution[2] > 10.0f) {
-                    anyDiffusible = true;
+                if (pd.pollution[0] > 0.0f || pd.pollution[1] > 0.0f || pd.pollution[2] > 0.0f) {
+                    anyActive = true;
                     break;
                 }
             }
         }
-        if (!anyDiffusible) {
+        if (!anyActive) {
             ci.cancel();
         }
     }

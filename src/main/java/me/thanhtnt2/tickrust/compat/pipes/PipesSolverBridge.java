@@ -16,13 +16,26 @@ public final class PipesSolverBridge {
     private PipesSolverBridge() {
     }
 
+    private static boolean allFinite(double[] arr) {
+        for (int i = 0; i < arr.length; i++) {
+            if (!Double.isFinite(arr[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static NetworkSolver.Result trySolveNetworkRust(
             List<NetworkSolver.NodeSpec> nodes,
             List<NetworkSolver.BranchSpec> branches,
             double dt,
             double gravity
     ) {
-        if (!NativeBridgeLoader.isNativeActive() || nodes == null || branches == null) {
+        if (!NativeBridgeLoader.isNativeActive()
+                || nodes == null
+                || branches == null
+                || !Double.isFinite(dt)
+                || !Double.isFinite(gravity)) {
             return null;
         }
         int n = nodes.size();
@@ -87,6 +100,10 @@ public final class PipesSolverBridge {
             odb.get(netInflow);
             out.position(0);
 
+            if (!allFinite(heads) || !allFinite(flows) || !allFinite(netInflow)) {
+                return null;
+            }
+
             int satOff = (n + m + n) * 8;
             int[] saturation = new int[n];
             for (int i = 0; i < n; i++) {
@@ -140,57 +157,14 @@ public final class PipesSolverBridge {
             }
             double[] x = new double[n];
             for (int i = 0; i < n; i++) {
-                x[i] = xb.getDouble(i * 8);
+                double val = xb.getDouble(i * 8);
+                if (!Double.isFinite(val)) {
+                    return null;
+                }
+                x[i] = val;
             }
             return x;
         }
-    }
-
-    public static double[] solveSparseCg(int n, int[] rowPtr, int[] colIdx, double[] vals, double[] b, int maxIters, double tol) {
-        if (n <= 0 || rowPtr == null || colIdx == null || vals == null || b == null
-                || rowPtr.length != n + 1 || b.length != n || colIdx.length != vals.length) {
-            return null;
-        }
-        int nnz = vals.length;
-        if (NativeBridgeLoader.isNativeActive() && n <= 16_384 && nnz > 0) {
-            int inBytes = 20 + (n + 1) * 4 + nnz * 4 + nnz * 8 + n * 8;
-            int outBytes = n * 8;
-            try (DirectBufferPool.Lease inL = DirectBufferPool.acquire(inBytes);
-                 DirectBufferPool.Lease outL = DirectBufferPool.acquire(outBytes)) {
-                ByteBuffer in = inL.buffer();
-                ByteBuffer out = outL.buffer();
-                in.putInt(0, n);
-                in.putInt(4, nnz);
-                in.putInt(8, maxIters);
-                in.putDouble(12, tol);
-                int off = 20;
-                for (int i = 0; i <= n; i++) {
-                    in.putInt(off, rowPtr[i]);
-                    off += 4;
-                }
-                for (int i = 0; i < nnz; i++) {
-                    in.putInt(off, colIdx[i]);
-                    off += 4;
-                }
-                for (int i = 0; i < nnz; i++) {
-                    in.putDouble(off, vals[i]);
-                    off += 8;
-                }
-                for (int i = 0; i < n; i++) {
-                    in.putDouble(off, b[i]);
-                    off += 8;
-                }
-                int res = TickRustNative.nativeCompatPipesSparseCg(in, inBytes, out, outBytes);
-                if (res >= 0) {
-                    double[] x = new double[n];
-                    for (int i = 0; i < n; i++) {
-                        x[i] = out.getDouble(i * 8);
-                    }
-                    return x;
-                }
-            }
-        }
-        return solveSparseCgJava(n, rowPtr, colIdx, vals, b, maxIters, tol);
     }
 
     public static double[] solveGaussianJava(double[][] aIn, double[] bIn) {
@@ -246,72 +220,6 @@ public final class PipesSolverBridge {
                 s -= a[i][k] * x[k];
             }
             x[i] = s / a[i][i];
-        }
-        return x;
-    }
-
-    public static double[] solveSparseCgJava(int n, int[] rowPtr, int[] colIdx, double[] vals, double[] b, int maxIters, double tol) {
-        double[] invDiag = new double[n];
-        java.util.Arrays.fill(invDiag, 1.0);
-        for (int r = 0; r < n; r++) {
-            for (int idx = rowPtr[r]; idx < rowPtr[r + 1]; idx++) {
-                if (colIdx[idx] == r && Math.abs(vals[idx]) > 1e-14) {
-                    invDiag[r] = 1.0 / vals[idx];
-                    break;
-                }
-            }
-        }
-        double[] x = new double[n];
-        double[] r = b.clone();
-        double[] z = new double[n];
-        double[] p = new double[n];
-        double[] ap = new double[n];
-        double rzOld = 0.0;
-        for (int i = 0; i < n; i++) {
-            z[i] = r[i] * invDiag[i];
-            p[i] = z[i];
-            rzOld += r[i] * z[i];
-        }
-        double tolSq = tol * tol;
-        for (int it = 0; it < maxIters; it++) {
-            double rNormSq = 0.0;
-            for (int i = 0; i < n; i++) {
-                rNormSq += r[i] * r[i];
-            }
-            if (rNormSq <= tolSq) {
-                break;
-            }
-            double pap = 0.0;
-            for (int row = 0; row < n; row++) {
-                double s = 0.0;
-                for (int idx = rowPtr[row]; idx < rowPtr[row + 1]; idx++) {
-                    s += vals[idx] * p[colIdx[idx]];
-                }
-                ap[row] = s;
-                pap += p[row] * s;
-            }
-            if (!Double.isFinite(pap) || pap < 0.0) {
-                return null;
-            }
-            if (pap <= 1e-30) {
-                if (rNormSq <= 1e-14) {
-                    break;
-                }
-                return null;
-            }
-            double alpha = rzOld / pap;
-            double rzNew = 0.0;
-            for (int i = 0; i < n; i++) {
-                x[i] += alpha * p[i];
-                r[i] -= alpha * ap[i];
-                z[i] = r[i] * invDiag[i];
-                rzNew += r[i] * z[i];
-            }
-            double beta = Math.abs(rzOld) > 1e-30 ? rzNew / rzOld : 0.0;
-            for (int i = 0; i < n; i++) {
-                p[i] = z[i] + beta * p[i];
-            }
-            rzOld = rzNew;
         }
         return x;
     }

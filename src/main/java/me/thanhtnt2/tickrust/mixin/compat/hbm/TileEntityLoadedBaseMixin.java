@@ -48,10 +48,20 @@ public abstract class TileEntityLoadedBaseMixin extends BlockEntity {
         }
         boolean watched = GolemSync.isWatched(serverLevel, this.worldPosition);
         if (!watched) {
-            if (save && (this.hasDataChanged || this.tickrust$lastSavedHash != this.lastPackedBufHash)
-                    && Math.floorMod(serverLevel.getGameTime() + this.worldPosition.hashCode(), 100) == 0) {
-                this.setChanged();
-                this.tickrust$lastSavedHash = this.lastPackedBufHash;
+            if (save && Math.floorMod(serverLevel.getGameTime() + this.worldPosition.hashCode(), 100) == 0) {
+                if (this.hasDataChanged || this.tickrust$lastSavedHash != this.lastPackedBufHash) {
+                    this.setChanged();
+                    this.tickrust$lastSavedHash = this.lastPackedBufHash;
+                } else {
+                    RegistryFriendlyByteBuf pooled = HbmFastCaches.acquirePackBuf(serverLevel.registryAccess());
+                    this.serialize(pooled);
+                    long hash = HbmFastCaches.fnv1a64(pooled);
+                    if (hash != this.lastPackedBufHash) {
+                        this.lastPackedBufHash = hash;
+                        this.setChanged();
+                        this.tickrust$lastSavedHash = hash;
+                    }
+                }
             }
             ci.cancel();
             return;
@@ -69,7 +79,10 @@ public abstract class TileEntityLoadedBaseMixin extends BlockEntity {
             ci.cancel();
             return;
         }
-        this.tickrust$lastSavedHash = hash;
+        if (save) {
+            this.setChanged();
+            this.tickrust$lastSavedHash = hash;
+        }
         HbmFastCaches.stashPrebuiltPayload(HbmFastCaches.copyReadableBytes(pooled));
     }
 

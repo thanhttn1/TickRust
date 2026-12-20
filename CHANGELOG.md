@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.1.0]
+
+### Security, FFI & Memory
+- **ABI v2 & Runtime AVX2/FMA Dispatch:** Bumped native ABI to `2` with runtime `is_x86_feature_detected!` AVX2/FMA dispatch (SSE2 baseline fallback) across Explosion DDA, `PotentialCalculator` SoA, and `NaturalSpawner`; eliminated `floor`/`hypot` CRT math imports from `tickrust_native.dll`.
+- **Aliasing & Buffer Contract Guards:** Added `ffi::check_no_overlap` returning `ERR_ALIASING_OVERLAP (-7)` across all 9 multi-buffer JNI exports (`in == out` and overlapping `.slice()`), plus `TickRustNative.checkWritableDirect` / `checkReadableDirect` enforcing writable Little-Endian `DirectByteBuffer` boundaries.
+- **Direct Memory Leak & Re-Entrancy Fixes:** Upgraded `PinnedDirectBuffer` to round `maxCapacityBytes` up to the next power of two and introduced re-entrant `PinnedDirectBuffer.Lease` (diverting nested same-thread calls to `DirectBufferPool` without clobbering outer buffers). Added `RuntimeFlags` server-thread deferred cleanup queue (`enqueueServerCleanup`/`drainServerCleanupQueue`) and `Cleaner`-backed `DirectBufferPool` accounting for cross-thread `Lease.close()` and exited worker threads.
+- **True `nativeEnabled = false` & Multi-Process DLL Extraction:** Deferred `NativeBridgeLoader.init()` to `onConfigLoading` so `nativeEnabled = false` skips DLL extraction and `System.load()` completely; hardened concurrent Windows extraction with PID-scoped staging files and atomic move fallback.
+- **Multiplayer Exploit & Config Hardening:** Enforced `Protection.gate` in HBM `ExplosionVNT` and chunked persistent MK5 nuke rays, guarded `PipesNPhysics` against `NaN`/`±Inf` poisoning and dry-crest teleportation, raised OP requirement to level `3` for mutating/disk-writing `/tickrust` subcommands, and replaced `TickRustStartupConfig` parsing/saving with BOM/quote-safe strict boolean parsing and atomic temp-file renames.
+- **4C/4T Thread-Pool Default:** Changed auto `rustWorkerThreads` (`0`) to `1` on `<= 4` hardware threads to prevent Rayon thread oversubscription.
+
+### Core Gameplay Parity
+- **Entity Spatial Push & Merge:** Added `OVERRIDES_DO_PUSH` `ClassValue` preserving custom `doPush` (`Warden`, `IronGolem`), restored full `1.000x` Vanilla living-living push impulse (`0.10` vs `0.05`), enforced `Team.CollisionRule` and vehicle/passenger guards, fixed cramming threshold (`cram > maxCram - 1`), and fixed item-merge chaining (`64x1 -> 1x64`).
+- **Explosion DDA Parity:** Whitelisted `EntityBasedExplosionDamageCalculator`, enforced `calculator.shouldBlockExplode(...)`, fired NeoForge `EventHooks.getExplosionKnockback`, separated `NaN` air from finite negative block resistance and `+Inf` unloaded-chunk sentinels (zero force-loads via `getChunkNow`), and bypassed Sable `SubLevel`s.
+- **Potential, BitA\* & NaturalSpawner Parity:** Fixed `PotentialCalculator` zero-distance singularity (`distSq == 0 -> ±Inf`) and `count > 4,096` unpinned overflow corruption; fixed `bit_astar` sunken lava (`by - 1`), water-air (`airOverWater == 0`), `maxFallDistance` enforcement, and trapped-box exit; fixed `NaturalSpawner` Y-boundary floor lookups, missing-neighbor conservative fallback, and Spectator exclusion.
+- **Adaptive MSPT Governor Parity:** Removed the 64-block open-GUI (`containerMenu`) bypass, expanded Tier-0 protection to moving pistons, hoppers, beacons, conduits, crafters, sculk sensors/shriekers, tamed pets, leashed/named mobs, villagers, iron golems, bosses, coolant pumps/pipes/cables, and conduits; added `250 ms` EWMA freeze clamp, `2.5 ms` down-shift hysteresis, and non-resonant `ServerLevel.tickNonPassenger` HEAD injection.
+- **Neighbor Coalescer Safety:** Expanded `CollectingNeighborUpdaterMixin` sensitivity exclusions to cover all redstone, piston, rail, door, trapdoor, fence gate, observer, dispenser, hopper, crafter, and block-entity targets.
+
+### Performance
+- **De-JNI & Binary Diet:** Moved negative-ROI kernels (Spatial Push/Merge, Symmetric LoS, HDR Telemetry, MSPT Governor, BE Clustering) to zero-JNI Pure Java 21, deleted 5 dead compat bridges (`FloodFill3DEngine`, `NrDdaBridge`, `SmogStencilBridge`, `ObbVoxelBridge`, `MekHeatSolverBridge`) and 30 dead/redundant JNI exports while adding 16 ABI v2 exports (net `66 -> 52` live exports).
+- **Shared `u64[64]` Bitmask Grid:** Replaced 4-bit voxel sections with 256-bit Y-slice `u64[64]` bitmasks (`solid`, `complex`, `fluid`, `random_tick` + optional hazard nibbles), powering `CoreInlineBlockCollider` (`CORE_INLINE_BLOCK_COLLISION`), `CoreRandomTickSkipMixin`, AVX2 `CoreNaturalSpawnEngine` (`CORE_BITMASK_SPAWNER`), and `bit_astar`.
+- **FlatBiDir A\* & Negative Path Memoizer:** Upgraded pathfinding to bidirectional flat-grid A\* supporting `maxRange <= 64` and `dy <= 32`, paired with `PathNavigationMemoMixin` epoch-keyed negative path memoization.
+- **Async `.poi` Prefetch & Profiler Fast-Path:** Added `CoreChunkMapPoiPrefetchMixin` + `CoreSectionStoragePrefetchMixin` (`CORE_ASYNC_POI_PREFETCH`) with write/flush/close invalidation and `WeakReference` pruning; added `CoreProfilerFastPath` (`CORE_PROFILER_FASTPATH`) skipping inactive `ProfilerFiller` work.
+- **Persistent SoA `PotentialCalculator`:** Upgraded `CorePotentialEngine` to incremental Structure-of-Arrays AVX2/FMA evaluation (`NATIVE_THRESHOLD = 32`).
+
+### Mod Compatibility & Ecosystem
+- **Lithium `0.15.4` Coexistence:** Added `LithiumCompatProbe` reading `config/lithium.properties` to distinguish Default-ON stand-downs (`LivingEntityPushMixin`, `LivingEntityLosMixin`) from Opt-In stand-downs (`PathFinderMixin`, `PathNavigationMemoMixin`, `ItemEntityMergeMixin`, `CoreLevelProfilerFastPathMixin`), alongside `GetItTogetherDrops`, `ImprovedMobs`, and `FluidLogged` (`CoreRandomTickSkipMixin`, `FlowingFluidTickFastPathMixin`) stand-downs.
+- **C2ME `0.3.0+` Support:** Added `C2meCompatBridge`, automatic stand-down of `CORE_ASYNC_POI_PREFETCH` when `c2me_rewrites_chunk_system` is present, and off-thread `LevelChunk.setBlockState` deferral to `CoreVoxelGridBridge.enqueueAsyncSectionInvalidation`.
+- **DoesPotatoTick `5.6.4` Integration (`COMPAT_DOESPOTATOTICK`):** Added `DoesPotatoTickClaimCacheMixin` (with zero-overhead fast exit when FTB/OPAC are absent), `DoesPotatoTickBridge` external-freeze cooperation with Governor (`TickRust.isEntityExternallyFrozen`), and HBM/NTM:Space/Alex's Caves safety-entity protection.
+- **ForgeRust `0.1.7.4` Support:** Added `forgerust$isCompacted()` guards in `CoreVoxelGridBridge` and `CoreNaturalSpawnEngine`.
+- **Deep Compat Fixes:** Fixed HBM Radiation save/unload/stop flush (`uninstallAndFlushAll`), `IRadResistantBlock`/`RADIATION_RESISTANT` wall rebuilding, `MyUniversalTweaks` `RadiationTakeover` stand-down, `TileEntityLoadedBaseMixin` unwatched dirty saves, and `Distribution` `share >= total` cap; removed `ChuteBlockEntityMixin`, cleared `AirCurrent` caught entities at `speed == 0`, fixed Create:Fluid undeflated AABB Slime falls, preserved Sable `worldMotion`, upgraded FlowingFluids to 65k fluid IDs with `outEvicted16` LRU sync and fixed `NoRandomTicks` boolean polarity, guarded DivineRPG `TagRegistry.CLOCKS`, preserved Weather2/SimpleClouds in `BurntRainCacheMixin`, added 200-tick TTL to `AdAstraGravityCache`, and removed all eager `.compat.*` imports from `TickRust.java`.
+
 ## [2.0.0]
 
 ### Added

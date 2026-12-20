@@ -19,7 +19,7 @@ import java.util.Properties;
 
 public final class NativeBridgeLoader {
     private static final Logger LOGGER = LoggerFactory.getLogger("TickRust/Native");
-    public static final int EXPECTED_ABI_VERSION = 1;
+    public static final int EXPECTED_ABI_VERSION = 2;
 
     private static volatile NativeStatus status = NativeStatus.NOT_INITIALIZED;
     private static volatile String platform = detectPlatform();
@@ -34,9 +34,11 @@ public final class NativeBridgeLoader {
         if (status == NativeStatus.ACTIVE) {
             return status;
         }
-        if (!RuntimeFlags.isNativeEnabled()) {
+        if (!TickRustStartupConfig.get().isMasterEnabled() || !RuntimeFlags.isNativeEnabled()) {
             status = NativeStatus.FALLBACK_DISABLED_BY_CONFIG;
-            failureReason = "Native mode disabled by config";
+            failureReason = !TickRustStartupConfig.get().isMasterEnabled()
+                    ? "Master switch disabled in startup config"
+                    : "Native mode disabled by config";
             return status;
         }
         platform = detectPlatform();
@@ -62,8 +64,8 @@ public final class NativeBridgeLoader {
 
             String resBase = "/natives/" + platform + "/";
             Properties meta = loadMeta(resBase + "tickrust_native.meta");
-            String version = meta.getProperty("version", "2.0.0");
-            String expectedSha = meta.getProperty("sha256", "");
+            String version = meta.getProperty("version", "2.1.0");
+            String expectedSha = meta.getProperty("sha256", "").trim();
             String filename = meta.getProperty("filename", libFileName);
 
             byte[] libBytes;
@@ -78,6 +80,13 @@ public final class NativeBridgeLoader {
             }
 
             String actualSha = sha256Hex(libBytes);
+            boolean allowUnsigned = Boolean.getBoolean("tickrust.dev.allowUnsigned");
+            if (expectedSha.isEmpty() && !allowUnsigned) {
+                status = NativeStatus.FALLBACK_LOAD_ERROR;
+                failureReason = "Missing SHA-256 metadata for " + filename;
+                LOGGER.error("[TickRust] {} — refusing to load unsigned native binary, using Pure-Java fallback.", failureReason);
+                return status;
+            }
             if (!expectedSha.isEmpty() && !expectedSha.equalsIgnoreCase(actualSha)) {
                 status = NativeStatus.FALLBACK_LOAD_ERROR;
                 failureReason = "SHA-256 mismatch for " + filename;
@@ -88,13 +97,28 @@ public final class NativeBridgeLoader {
             Path cacheDir = resolveExtractionBaseDir().resolve(version + "-" + actualSha.substring(0, 16));
             Files.createDirectories(cacheDir);
             Path target = cacheDir.resolve(filename);
-            if (!Files.isRegularFile(target) || !actualSha.equalsIgnoreCase(sha256Hex(Files.readAllBytes(target)))) {
-                Path staging = Files.createTempFile(cacheDir, "staging-", ".tmp");
+            if (!isFileMatchingSha(target, actualSha)) {
+                long pid = ProcessHandle.current().pid();
+                Path staging = Files.createTempFile(cacheDir, "staging-" + pid + "-", ".tmp");
                 try {
                     Files.write(staging, libBytes);
-                    Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (IOException atomicEx) {
-                    Files.copy(staging, target, StandardCopyOption.REPLACE_EXISTING);
+                    try {
+                        Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (IOException moveEx) {
+                        if (!isFileMatchingSha(target, actualSha)) {
+                            try {
+                                Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
+                            } catch (IOException fallbackEx) {
+                                if (!isFileMatchingSha(target, actualSha)) {
+                                    Path pidTarget = cacheDir.resolve(filename + ".pid" + pid + ".dll");
+                                    Files.move(staging, pidTarget, StandardCopyOption.REPLACE_EXISTING);
+                                    pidTarget.toFile().deleteOnExit();
+                                    target = pidTarget;
+                                }
+                            }
+                        }
+                    }
+                } finally {
                     Files.deleteIfExists(staging);
                 }
                 if (isDebugLog()) {
@@ -112,6 +136,14 @@ public final class NativeBridgeLoader {
         }
     }
 
+    private static boolean isFileMatchingSha(Path path, String expectedSha) {
+        try {
+            return Files.isRegularFile(path) && expectedSha.equalsIgnoreCase(sha256Hex(Files.readAllBytes(path)));
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
     private static NativeStatus loadAndVerify(Path canonicalLibPath) {
         System.load(canonicalLibPath.toString());
         int reportedAbi = TickRustNative.nativeAbiVersion();
@@ -126,9 +158,10 @@ public final class NativeBridgeLoader {
         int effThreads = TickRustNative.nativeConfigurePool(RuntimeFlags.getRustWorkerThreads());
         status = NativeStatus.ACTIVE;
         failureReason = "";
+        LOGGER.info("[TickRust] Native Rust engine ACTIVE (platform={}, abi={}, cpuMask=0x{}, burstThreads={}).",
+                platform, abiVersion, Integer.toHexString(cpuFeatures), effThreads);
         if (isDebugLog()) {
-            LOGGER.info("[TickRust] Native Rust engine ACTIVE (platform={}, abi={}, cpuMask=0x{}, burstThreads={}, path={}).",
-                    platform, abiVersion, Integer.toHexString(cpuFeatures), effThreads, canonicalLibPath);
+            LOGGER.info("[TickRust] Native binary path: {}", canonicalLibPath);
         }
         return status;
     }

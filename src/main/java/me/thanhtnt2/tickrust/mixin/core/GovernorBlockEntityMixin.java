@@ -18,7 +18,7 @@ public abstract class GovernorBlockEntityMixin {
     @Final
     private BlockEntity blockEntity;
 
-    @Inject(method = "tick()V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "tick()V", at = @At("HEAD"), cancellable = true, require = 1)
     private void tickrust$governBlockEntityTick(CallbackInfo ci) {
         if (!RuntimeFlags.isGovernorEnabled()) {
             return;

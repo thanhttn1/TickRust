@@ -17,6 +17,9 @@ import java.util.List;
 
 @Mixin(Level.class)
 public abstract class LevelTickBlockEntitiesClusterMixin {
+    @Unique
+    private static final long TICKRUST$CLUSTER_SORT_MIN_INTERVAL_TICKS = 200L;
+
     @Shadow
     @Final
     protected List<TickingBlockEntity> blockEntityTickers;
@@ -28,20 +31,28 @@ public abstract class LevelTickBlockEntitiesClusterMixin {
     @Shadow
     public abstract boolean isClientSide();
 
+    @Shadow
+    public abstract long getGameTime();
+
     @Unique
     private boolean tickrust$clusterPending;
 
     @Unique
+    private long tickrust$lastClusterTick = Long.MIN_VALUE;
+
+    @Unique
     private long tickrust$tickStartNs;
 
-    @Inject(method = "tickBlockEntities", at = @At("HEAD"))
+    @Inject(method = "tickBlockEntities", at = @At("HEAD"), require = 1)
     private void tickrust$onTickBlockEntitiesHead(CallbackInfo ci) {
         if (this.isClientSide() || !RuntimeFlags.isEnabled(TickRustModuleId.CORE_CHUNK_CLUSTER_BE)) {
             this.tickrust$clusterPending = false;
             this.tickrust$tickStartNs = 0L;
             return;
         }
-        this.tickrust$clusterPending = !this.pendingBlockEntityTickers.isEmpty();
+        if (!this.pendingBlockEntityTickers.isEmpty()) {
+            this.tickrust$clusterPending = true;
+        }
         if (RuntimeFlags.isTelemetryEnabled()) {
             this.tickrust$tickStartNs = System.nanoTime();
         } else {
@@ -49,14 +60,20 @@ public abstract class LevelTickBlockEntitiesClusterMixin {
         }
     }
 
-    @Inject(method = "tickBlockEntities", at = @At("TAIL"))
+    @Inject(method = "tickBlockEntities", at = @At("TAIL"), require = 1)
     private void tickrust$onTickBlockEntitiesTail(CallbackInfo ci) {
         if (this.isClientSide()) {
             return;
         }
         if (this.tickrust$clusterPending && RuntimeFlags.isEnabled(TickRustModuleId.CORE_CHUNK_CLUSTER_BE)) {
-            this.tickrust$clusterPending = false;
-            CoreBlockEntityClusterEngine.clusterIfWorthwhile(this.blockEntityTickers);
+            long now = this.getGameTime();
+            if (this.tickrust$lastClusterTick == Long.MIN_VALUE
+                    || now - this.tickrust$lastClusterTick >= TICKRUST$CLUSTER_SORT_MIN_INTERVAL_TICKS
+                    || now < this.tickrust$lastClusterTick) {
+                this.tickrust$clusterPending = false;
+                this.tickrust$lastClusterTick = now;
+                CoreBlockEntityClusterEngine.clusterIfWorthwhile(this.blockEntityTickers);
+            }
         }
         long startNs = this.tickrust$tickStartNs;
         if (startNs != 0L) {

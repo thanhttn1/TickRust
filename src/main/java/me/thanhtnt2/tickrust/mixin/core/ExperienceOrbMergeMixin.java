@@ -38,7 +38,7 @@ public abstract class ExperienceOrbMergeMixin implements CoreExperienceOrbAccess
         this.merge(other);
     }
 
-    @Inject(method = "scanForEntities()V", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "scanForEntities()V", at = @At("HEAD"), cancellable = true, require = 1)
     private void tickrust$skipBatchedXpMerge(CallbackInfo ci) {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_ITEM_XP_MERGE)) {
             return;

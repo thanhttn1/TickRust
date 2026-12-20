@@ -1,5 +1,6 @@
 package me.thanhtnt2.tickrust.compat.create;
 
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.world.level.block.Block;
@@ -17,6 +18,7 @@ public final class CreateOxidizedCache {
     private static volatile Property<?> waxedProp;
 
     static {
+        TickRust.registerUnloadHook(CreateOxidizedCache::clearAll);
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_CREATE, CreateOxidizedCache::clearAll);
     }
 

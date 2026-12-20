@@ -1,5 +1,6 @@
 package me.thanhtnt2.tickrust.mixin.compat.ntmspace;
 
+import com.hbm.capability.HbmLivingProps;
 import com.ntmspace.fork.neutron.NeutronActivation;
 import me.thanhtnt2.tickrust.compat.ntmspace.NtmSpaceCaches;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
@@ -47,7 +48,14 @@ public abstract class NeutronActivationMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.NTMSPACE_BREATHING_AND_NEUTRON)) {
             return;
         }
-        if (entity != null && NeutronActivation.getActivation(entity) == 0.0f) {
+        if (entity == null || entity.level().isClientSide()) {
+            return;
+        }
+        if (!HbmLivingProps.DATA.has(entity)) {
+            ci.cancel();
+            return;
+        }
+        if (NeutronActivation.getActivation(entity) == 0.0f) {
             ci.cancel();
         }
     }

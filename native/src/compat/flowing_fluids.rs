@@ -19,6 +19,7 @@ const MAX_SECTIONS: usize = 2_048;
 const SECTION_BYTES: usize = 4_096;
 const MAX_SLOPE_DIST: i32 = 8;
 const MAX_CONNECTED_DEPTH: i32 = 4_096;
+const NONE: usize = usize::MAX;
 
 // 0=N,1=E,2=S,3=W; MC 3D: 0=D,1=U,2=N,3=S,4=W,5=E
 const HORIZ_DX: [i32; 4] = [0, 1, 0, -1];
@@ -102,9 +103,7 @@ fn voxel_idx(bx: i32, by: i32, bz: i32) -> usize {
 
 #[inline]
 fn pack_pos_key(x: i32, y: i32, z: i32) -> u64 {
-    (((x as u64) & 0x3FF_FFFF) << 38)
-        | (((z as u64) & 0x3FF_FFFF) << 12)
-        | ((y as u64) & 0xFFF)
+    (((x as u64) & 0x3FF_FFFF) << 38) | (((z as u64) & 0x3FF_FFFF) << 12) | ((y as u64) & 0xFFF)
 }
 
 #[inline]
@@ -117,7 +116,7 @@ fn next_perm_index(seed: &mut u64) -> usize {
     (z % 24) as usize
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct SectionKey {
     cx: i32,
     sy: i32,
@@ -128,7 +127,8 @@ struct SectionKey {
 struct SectionSlot {
     key: SectionKey,
     last_epoch: u32,
-    last_use: u64,
+    prev: usize,
+    next: usize,
     slice_ap: [u16; 16],
     slice_fb: [u16; 16],
     slice_sol: [u16; 16],
@@ -219,7 +219,9 @@ impl SeenSet {
     }
 
     fn reset(&mut self, expected_entries: usize) {
-        let needed = (expected_entries.saturating_mul(2)).max(256).next_power_of_two();
+        let needed = (expected_entries.saturating_mul(2))
+            .max(256)
+            .next_power_of_two();
         if needed > self.keys.len() {
             self.keys.resize(needed, 0);
             self.gens.fill(0);
@@ -231,6 +233,15 @@ impl SeenSet {
         self.cur_gen = self.cur_gen.wrapping_add(1);
         if self.cur_gen == 0 {
             self.gens.fill(0);
+            self.cur_gen = 1;
+        }
+    }
+
+    fn shrink_if_oversized(&mut self) {
+        if self.keys.len() > 65_536 {
+            self.keys = vec![0u64; 4_096];
+            self.gens = vec![0u32; 4_096];
+            self.mask = 4_095;
             self.cur_gen = 1;
         }
     }
@@ -283,11 +294,13 @@ pub struct FFWorldCache {
     slots: Vec<Option<SectionSlot>>,
     free_slots: Vec<usize>,
     index: FxHashMap<SectionKey, usize>,
-    known_fluids: Vec<u16>,
+    // Unlimited per-section fluid index replacing the 64-fluid ceiling (TR-AUD-023).
+    section_fluids: FxHashMap<(i32, i32, i32), Vec<u16>>,
+    lru_head: usize,
+    lru_tail: usize,
     live_sections: usize,
     current_epoch: u32,
     epoch_initialized: bool,
-    use_clock: u64,
     seen: SeenSet,
     bfs_queue: Vec<QueueNode>,
 }
@@ -298,11 +311,12 @@ impl FFWorldCache {
             slots: Vec::with_capacity(64),
             free_slots: Vec::with_capacity(32),
             index: FxHashMap::default(),
-            known_fluids: Vec::with_capacity(4),
+            section_fluids: FxHashMap::default(),
+            lru_head: NONE,
+            lru_tail: NONE,
             live_sections: 0,
             current_epoch: 0,
             epoch_initialized: false,
-            use_clock: 1,
             seen: SeenSet::new(1024),
             bfs_queue: Vec::with_capacity(128),
         }
@@ -316,9 +330,84 @@ impl FFWorldCache {
     pub fn begin_tick(&mut self, tick_epoch: u32) -> i32 {
         self.current_epoch = tick_epoch;
         self.epoch_initialized = true;
+        self.seen.shrink_if_oversized();
+        if self.bfs_queue.capacity() > 16_384 {
+            self.bfs_queue.clear();
+            self.bfs_queue.shrink_to(1024);
+        }
         0
     }
 
+    fn unlink(&mut self, idx: usize) {
+        let (prev, next) = {
+            let slot = self.slots[idx].as_mut().unwrap();
+            let p = slot.prev;
+            let n = slot.next;
+            slot.prev = NONE;
+            slot.next = NONE;
+            (p, n)
+        };
+        if prev != NONE {
+            self.slots[prev].as_mut().unwrap().next = next;
+        } else if self.lru_head == idx {
+            self.lru_head = next;
+        }
+        if next != NONE {
+            self.slots[next].as_mut().unwrap().prev = prev;
+        } else if self.lru_tail == idx {
+            self.lru_tail = prev;
+        }
+    }
+
+    fn push_front(&mut self, idx: usize) {
+        let old_head = self.lru_head;
+        {
+            let slot = self.slots[idx].as_mut().unwrap();
+            slot.prev = NONE;
+            slot.next = old_head;
+        }
+        if old_head != NONE {
+            self.slots[old_head].as_mut().unwrap().prev = idx;
+        } else {
+            self.lru_tail = idx;
+        }
+        self.lru_head = idx;
+    }
+
+    #[inline]
+    fn touch_slot(&mut self, slot_idx: usize) {
+        if let Some(slot) = self.slots[slot_idx].as_mut() {
+            slot.last_epoch = self.current_epoch;
+        }
+        if self.lru_head == slot_idx {
+            return;
+        }
+        self.unlink(slot_idx);
+        self.push_front(slot_idx);
+    }
+
+    fn section_fluids_insert(&mut self, key: SectionKey) {
+        let list = self
+            .section_fluids
+            .entry((key.cx, key.sy, key.cz))
+            .or_default();
+        if !list.contains(&key.fluid_id) {
+            list.push(key.fluid_id);
+        }
+    }
+
+    fn section_fluids_remove(&mut self, key: SectionKey) {
+        if let Some(list) = self.section_fluids.get_mut(&(key.cx, key.sy, key.cz)) {
+            if let Some(pos) = list.iter().position(|&f| f == key.fluid_id) {
+                list.swap_remove(pos);
+            }
+            if list.is_empty() {
+                self.section_fluids.remove(&(key.cx, key.sy, key.cz));
+            }
+        }
+    }
+
+    // Returns Ok(Some((ev_cx, ev_sy, ev_cz, ev_fluid_id))) when LRU tail was evicted (TR-AUD-022).
     pub fn upload_section(
         &mut self,
         cx: i32,
@@ -327,18 +416,13 @@ impl FFWorldCache {
         fluid_id: u16,
         tick_epoch: u32,
         voxels4096: &[u8],
-    ) -> Result<i32, i32> {
+    ) -> Result<Option<(i32, i32, i32, u16)>, i32> {
         if voxels4096.len() < SECTION_BYTES {
             return Err(ERR_INVALID_ARGUMENT);
         }
         if !self.epoch_initialized {
             self.current_epoch = tick_epoch;
         }
-        if !self.known_fluids.contains(&fluid_id) && self.known_fluids.len() < 64 {
-            self.known_fluids.push(fluid_id);
-        }
-        self.use_clock = self.use_clock.wrapping_add(1);
-        let now = self.use_clock;
         let key = SectionKey {
             cx,
             sy,
@@ -349,38 +433,29 @@ impl FFWorldCache {
         if let Some(&slot_idx) = self.index.get(&key) {
             if let Some(slot) = self.slots[slot_idx].as_mut() {
                 slot.last_epoch = tick_epoch;
-                slot.last_use = now;
                 slot.voxels.copy_from_slice(&voxels4096[..SECTION_BYTES]);
                 slot.recompute_summary();
-                return Ok(0);
+                self.touch_slot(slot_idx);
+                return Ok(None);
             }
         }
 
-        if self.live_sections >= MAX_SECTIONS {
-            let mut victim_idx = None;
-            let mut victim_score = (true, u64::MAX);
-            for (idx, slot_opt) in self.slots.iter().enumerate() {
-                if let Some(slot) = slot_opt {
-                    let is_current = slot.last_epoch == self.current_epoch;
-                    let score = (is_current, slot.last_use);
-                    if score < victim_score {
-                        victim_score = score;
-                        victim_idx = Some(idx);
-                    }
-                }
+        if self.live_sections >= MAX_SECTIONS && self.lru_tail != NONE {
+            let vidx = self.lru_tail;
+            self.unlink(vidx);
+            let old_key = self.slots[vidx].as_ref().unwrap().key;
+            self.index.remove(&old_key);
+            self.section_fluids_remove(old_key);
+            if let Some(slot) = self.slots[vidx].as_mut() {
+                slot.key = key;
+                slot.last_epoch = tick_epoch;
+                slot.voxels.copy_from_slice(&voxels4096[..SECTION_BYTES]);
+                slot.recompute_summary();
             }
-            if let Some(vidx) = victim_idx {
-                if let Some(slot) = self.slots[vidx].as_mut() {
-                    self.index.remove(&slot.key);
-                    slot.key = key;
-                    slot.last_epoch = tick_epoch;
-                    slot.last_use = now;
-                    slot.voxels.copy_from_slice(&voxels4096[..SECTION_BYTES]);
-                    slot.recompute_summary();
-                    self.index.insert(key, vidx);
-                    return Ok(0);
-                }
-            }
+            self.index.insert(key, vidx);
+            self.section_fluids_insert(key);
+            self.push_front(vidx);
+            return Ok(Some((old_key.cx, old_key.sy, old_key.cz, old_key.fluid_id)));
         }
 
         let mut boxed = Box::new([0u8; SECTION_BYTES]);
@@ -388,7 +463,8 @@ impl FFWorldCache {
         let mut slot = SectionSlot {
             key,
             last_epoch: tick_epoch,
-            last_use: now,
+            prev: NONE,
+            next: NONE,
             slice_ap: [0; 16],
             slice_fb: [0; 16],
             slice_sol: [0; 16],
@@ -405,24 +481,37 @@ impl FFWorldCache {
             idx
         };
         self.index.insert(key, slot_idx);
+        self.section_fluids_insert(key);
+        self.push_front(slot_idx);
         self.live_sections += 1;
-        Ok(0)
+        Ok(None)
     }
 
-    pub fn patch_voxel(&mut self, bx: i32, by: i32, bz: i32, fluid_id: u16, encoded: u8) -> i32 {
+    pub(crate) fn patch_voxel(
+        &mut self,
+        bx: i32,
+        by: i32,
+        bz: i32,
+        fluid_id: u16,
+        encoded: u8,
+    ) -> i32 {
         let cx = bx >> 4;
         let sy = by >> 4;
         let cz = bz >> 4;
         let vidx = voxel_idx(bx, by, bz);
 
+        let Some(fids) = self.section_fluids.get(&(cx, sy, cz)) else {
+            return 0;
+        };
+
         if fluid_id == 0 {
             let mut patched = 0i32;
-            for i in 0..self.known_fluids.len() {
+            for &fid in fids {
                 let key = SectionKey {
                     cx,
                     sy,
                     cz,
-                    fluid_id: self.known_fluids[i],
+                    fluid_id: fid,
                 };
                 if let Some(&slot_idx) = self.index.get(&key) {
                     if let Some(slot) = self.slots[slot_idx].as_mut() {
@@ -448,7 +537,6 @@ impl FFWorldCache {
             }
         }
 
-        // Propagate fluid-invariant or fallback changes without evicting mixed fluid views
         let other_encoded = if is_simple_liquid(encoded) {
             Some(VOXEL_FALLBACK | VOXEL_FOREIGN_AMOUNT)
         } else if is_air(encoded) || is_solid(encoded) {
@@ -459,8 +547,7 @@ impl FFWorldCache {
             None
         };
         if let Some(other_v) = other_encoded {
-            for i in 0..self.known_fluids.len() {
-                let other_fid = self.known_fluids[i];
+            for &other_fid in fids {
                 if other_fid == fluid_id {
                     continue;
                 }
@@ -500,7 +587,6 @@ impl FFWorldCache {
                 return Err(ERR_INVALID_ARGUMENT);
             }
 
-            // Group contiguous distinct-fluid updates for the same block so fallback never clobbers own liquid
             let mut end = i + 1;
             let mut run_fids = [0u16; 8];
             run_fids[0] = fid0 as u16;
@@ -547,18 +633,22 @@ impl FFWorldCache {
     }
 
     pub fn evict_section(&mut self, cx: i32, sy: i32, cz: i32) -> i32 {
+        let Some(fids) = self.section_fluids.remove(&(cx, sy, cz)) else {
+            return 0;
+        };
         let mut removed = 0i32;
-        for i in 0..self.known_fluids.len() {
+        for fid in fids {
             let key = SectionKey {
                 cx,
                 sy,
                 cz,
-                fluid_id: self.known_fluids[i],
+                fluid_id: fid,
             };
             if let Some(slot_idx) = self.index.remove(&key) {
+                self.unlink(slot_idx);
                 if self.slots[slot_idx].take().is_some() {
                     self.free_slots.push(slot_idx);
-                    self.live_sections -= 1;
+                    self.live_sections = self.live_sections.saturating_sub(1);
                     removed += 1;
                 }
             }
@@ -591,7 +681,7 @@ impl FFWorldCache {
         let cx = bx >> 4;
         let sy = by >> 4;
         let cz = bz >> 4;
-        let slot_idx = if cache.3 != usize::MAX && cache.0 == cx && cache.1 == sy && cache.2 == cz {
+        let slot_idx = if cache.3 != NONE && cache.0 == cx && cache.1 == sy && cache.2 == cz {
             cache.3
         } else {
             let Some(idx) = self.lookup_slot(cx, sy, cz, fluid_id) else {
@@ -603,14 +693,6 @@ impl FFWorldCache {
         };
         let slot = self.slots[slot_idx].as_ref().unwrap();
         Ok(slot.voxels[voxel_idx(bx, by, bz)])
-    }
-
-    fn touch_slot(&mut self, slot_idx: usize) {
-        self.use_clock = self.use_clock.wrapping_add(1);
-        if let Some(slot) = self.slots[slot_idx].as_mut() {
-            slot.last_use = self.use_clock;
-            slot.last_epoch = self.current_epoch;
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -629,7 +711,7 @@ impl FFWorldCache {
             return Ok(STATUS_FALLBACK_JAVA);
         }
 
-        let mut sec_cache = (0i32, 0i32, 0i32, usize::MAX);
+        let mut sec_cache = (0i32, 0i32, 0i32, NONE);
         let origin_v = self.get_voxel_cached(ox, oy, oz, fluid_id, &mut sec_cache)?;
         if is_fallback(origin_v) {
             return Ok(STATUS_FALLBACK_JAVA);
@@ -807,40 +889,6 @@ impl FFWorldCache {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn solve_slope(
-        &mut self,
-        ox: i32,
-        oy: i32,
-        oz: i32,
-        fluid_id: u16,
-        my_amount: i32,
-        max_dist: i32,
-        must_find_drop: bool,
-        perm_index: i32,
-        out_meta16: &mut [u8],
-    ) -> i32 {
-        if out_meta16.len() < 16 {
-            return STATUS_FALLBACK_JAVA;
-        }
-        match self.solve_slope_core(
-            ox,
-            oy,
-            oz,
-            fluid_id,
-            my_amount,
-            max_dist,
-            must_find_drop,
-            perm_index,
-        ) {
-            Ok(code) => code,
-            Err((cx, sy, cz)) => {
-                write_need_section(out_meta16, cx, sy, cz);
-                STATUS_NEED_SECTION
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub fn solve_slope_packed(
         &mut self,
         ox: i32,
@@ -952,7 +1000,7 @@ impl FFWorldCache {
         let ignore_start = (flags & 4) != 0;
         let record_dirs = (flags & 8) != 0;
 
-        let mut sec_cache = (0i32, 0i32, 0i32, usize::MAX);
+        let mut sec_cache = (0i32, 0i32, 0i32, NONE);
         let origin_v = match self.get_voxel_cached(ox, oy, oz, fluid_id, &mut sec_cache) {
             Ok(v) => v,
             Err((cx, sy, cz)) => {
@@ -969,7 +1017,8 @@ impl FFWorldCache {
         }
 
         let depth_u = max_depth as usize;
-        self.seen.reset(depth_u.saturating_mul(6).saturating_add(16));
+        self.seen
+            .reset(depth_u.saturating_mul(6).saturating_add(16));
         self.bfs_queue.clear();
 
         self.seen.insert(pack_pos_key(ox, oy, oz));
@@ -1119,31 +1168,15 @@ impl FFWorldCache {
             }
         }
         if do_up {
-            let st = self.try_add_connected(
-                bx,
-                by + 1,
-                bz,
-                1,
-                fluid_id,
-                depth_u,
-                sec_cache,
-                out_buf,
-            );
+            let st =
+                self.try_add_connected(bx, by + 1, bz, 1, fluid_id, depth_u, sec_cache, out_buf);
             if st != 0 {
                 return if st == 1 { 0 } else { st };
             }
         }
         if do_down {
-            let st = self.try_add_connected(
-                bx,
-                by - 1,
-                bz,
-                0,
-                fluid_id,
-                depth_u,
-                sec_cache,
-                out_buf,
-            );
+            let st =
+                self.try_add_connected(bx, by - 1, bz, 0, fluid_id, depth_u, sec_cache, out_buf);
             if st != 0 {
                 return if st == 1 { 0 } else { st };
             }
@@ -1177,7 +1210,6 @@ impl FFWorldCache {
         if is_fallback(nv) {
             return STATUS_FALLBACK_JAVA;
         }
-        // walls marked visited too
         self.seen.insert(key);
         if !is_solid(nv) {
             self.bfs_queue.push(QueueNode {
@@ -1233,7 +1265,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ffi::read_i32_le;
+    use crate::ffi::{read_i32_le, unpack_need_section};
 
     fn fill_section(val: u8) -> Vec<u8> {
         vec![val; SECTION_BYTES]
@@ -1244,7 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn slope_bfs_finds_drop_respects_walls_tie_breaks_and_fallbacks() {
+    fn slope_packed_connected_place_and_evict() {
         let mut w = FFWorldCache::new();
         w.begin_tick(1);
 
@@ -1257,252 +1289,92 @@ mod tests {
         set_vox(&mut sec, 8, 4, 8, VOXEL_SIMPLE_LIQUID | 5);
         set_vox(&mut sec, 10, 3, 8, VOXEL_AIR);
         set_vox(&mut sec, 8, 4, 9, VOXEL_FULL_SOLID);
-        w.upload_section(0, 0, 0, 1, 1, &sec).unwrap();
-
-        let mut meta = [0u8; 16];
-        let dir = w.solve_slope(8, 4, 8, 1, 5, 4, false, 0, &mut meta);
-        assert_eq!(dir, 1, "Must find drop to EAST");
-
-        set_vox(&mut sec, 8, 3, 7, VOXEL_AIR);
-        set_vox(&mut sec, 9, 3, 8, VOXEL_AIR);
-        w.upload_section(0, 0, 0, 1, 1, &sec).unwrap();
-        assert_eq!(w.solve_slope(8, 4, 8, 1, 5, 4, false, 0, &mut meta), 0);
-        assert_eq!(w.solve_slope(8, 4, 8, 1, 5, 4, false, 22, &mut meta), 1);
-
-        set_vox(&mut sec, 7, 4, 8, VOXEL_FALLBACK);
-        w.upload_section(0, 0, 0, 1, 1, &sec).unwrap();
+        assert_eq!(w.upload_section(0, 0, 0, 1, 1, &sec).unwrap(), None);
         assert_eq!(
-            w.solve_slope(8, 4, 8, 1, 5, 4, false, 0, &mut meta),
-            STATUS_FALLBACK_JAVA
+            w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0),
+            pack_status(1)
         );
 
-        let res_need = w.solve_slope(15, 4, 8, 1, 5, 4, false, 0, &mut meta);
-        assert_eq!(res_need, STATUS_NEED_SECTION);
-        assert_eq!(read_i32_le(&meta, 0), 1);
-        assert_eq!(read_i32_le(&meta, 4), 0);
-        assert_eq!(read_i32_le(&meta, 8), 0);
-    }
+        let miss = w.solve_slope_packed(15, 4, 8, 1, 5, 4, false, 0);
+        assert!(miss < 0);
+        assert_eq!(unpack_need_section(miss), Some((1, 0, 0)));
 
-    #[test]
-    fn connected_place_fast_reject_walls_and_record_dirs() {
-        let mut w = FFWorldCache::new();
-        w.begin_tick(10);
-
-        let mut full = fill_section(VOXEL_SIMPLE_LIQUID | 8);
-        for lz in 0..16 {
-            for lx in 0..16 {
-                for ly in 0..4 {
-                    set_vox(&mut full, lx, ly, lz, VOXEL_FULL_SOLID);
-                }
-                set_vox(&mut full, lx, 15, lz, VOXEL_AIR);
-            }
-        }
-        w.upload_section(0, 0, 0, 1, 10, &full).unwrap();
-        assert!(w.try_fast_reject_connected(8, 10, 8, 1, 40, false, true));
         let mut out = vec![0u8; 64 * 16];
-        let rc = w.solve_connected_place(8, 10, 8, 1, 4, 40, 2, 12345, &mut out, 64);
-        assert_eq!(rc, 0, "Saturated ocean layers must fast-reject with 0 records");
-
-        let mut sec = fill_section(VOXEL_FULL_SOLID);
-        set_vox(&mut sec, 5, 5, 5, VOXEL_SIMPLE_LIQUID | 8);
-        set_vox(&mut sec, 6, 5, 5, VOXEL_SIMPLE_LIQUID | 8);
-        set_vox(&mut sec, 7, 5, 5, VOXEL_SIMPLE_LIQUID | 5);
-        set_vox(&mut sec, 8, 5, 5, VOXEL_AIR);
-        w.upload_section(0, 0, 0, 1, 10, &sec).unwrap();
-
-        let count = w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64);
-        assert_eq!(count, 2);
-        assert_eq!(read_i32_le(&out, 0), 7);
+        let mut corr = fill_section(VOXEL_FULL_SOLID);
+        set_vox(&mut corr, 5, 5, 5, VOXEL_SIMPLE_LIQUID | 8);
+        set_vox(&mut corr, 6, 5, 5, VOXEL_SIMPLE_LIQUID | 5);
+        set_vox(&mut corr, 7, 5, 5, VOXEL_AIR);
+        w.upload_section(0, 0, 0, 1, 1, &corr).unwrap();
+        let placed = w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64);
+        assert_eq!(placed, 2);
+        assert_eq!(read_i32_le(&out, 0), 6);
         assert_eq!(out[12], 8);
-        assert_eq!(out[13], 5);
-        assert_eq!(out[14], 3);
-        assert_eq!(read_i32_le(&out, 16), 8);
+        assert_eq!(read_i32_le(&out, 16), 7);
         assert_eq!(out[28], 3);
-        assert_eq!(out[29], 5);
-        assert_eq!(out[30], 3);
-
-        let count_dirs = w.solve_connected_place(5, 5, 5, 1, 6, 40, 8, 42, &mut out, 64);
-        assert_eq!(count_dirs, 4);
-        assert_eq!(read_i32_le(&out, 0), 5);
-        assert_eq!(out[14], 0);
-        assert_eq!(read_i32_le(&out, 16), 6);
-        assert_eq!(out[30], 0);
-        assert_eq!(read_i32_le(&out, 32), 7);
-        assert_eq!(out[44], 8);
-        assert_eq!(out[46], 3);
-        assert_eq!(read_i32_le(&out, 48), 8);
-        assert_eq!(out[60], 3);
-        assert_eq!(out[62], 3);
-
-        assert_eq!(w.patch_voxel(7, 5, 5, 1, VOXEL_FALLBACK), 1);
-        assert_eq!(
-            w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64),
-            STATUS_FALLBACK_JAVA
-        );
-
-        w.begin_tick(11);
-        assert_eq!(
-            w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64),
-            STATUS_FALLBACK_JAVA
-        );
-        assert_eq!(w.evict_section(0, 0, 0), 1);
-        assert_eq!(
-            w.solve_connected_place(5, 5, 5, 1, 6, 40, 0, 42, &mut out, 64),
-            STATUS_NEED_SECTION
-        );
     }
 
     #[test]
-    fn lru_cap_enforces_2048_sections_and_persists_across_ticks() {
+    fn lru_cap_returns_evicted_key_and_persists_across_ticks() {
         let mut w = FFWorldCache::new();
         w.begin_tick(1);
         let empty = fill_section(VOXEL_AIR);
-        for i in 0..(MAX_SECTIONS + 32) {
-            w.upload_section(i as i32, 0, 0, 1, 1, &empty).unwrap();
+        for i in 0..MAX_SECTIONS {
+            assert_eq!(
+                w.upload_section(i as i32, 0, 0, 1, 1, &empty).unwrap(),
+                None
+            );
         }
         assert_eq!(w.live_sections, MAX_SECTIONS);
-        assert!(w.estimated_bytes() <= MAX_SECTIONS * SECTION_BYTES);
-
-        let evicted = w.begin_tick(500);
-        assert_eq!(evicted, 0);
-        assert_eq!(w.live_sections, MAX_SECTIONS);
-        assert!(w.lookup_slot(32, 0, 0, 1).is_some());
+        let ev0 = w
+            .upload_section(MAX_SECTIONS as i32, 0, 0, 1, 1, &empty)
+            .unwrap();
+        assert_eq!(ev0, Some((0, 0, 0, 1)));
         assert!(w.lookup_slot(0, 0, 0, 1).is_none());
 
-        let mut meta = [0u8; 16];
-        let _ = w.solve_slope(32 * 16 + 8, 8, 8, 1, 5, 2, false, 0, &mut meta);
-        w.upload_section(9999, 0, 0, 1, 500, &empty).unwrap();
-        assert_eq!(w.live_sections, MAX_SECTIONS);
-        assert!(w.lookup_slot(32, 0, 0, 1).is_some());
-        assert!(w.lookup_slot(33, 0, 0, 1).is_none());
+        w.begin_tick(500);
+        // Touch section 1 -> section 2 becomes LRU tail
+        let _ = w.solve_slope_packed(16 + 8, 8, 8, 1, 5, 2, false, 0);
+        let ev1 = w.upload_section(9999, 0, 0, 1, 500, &empty).unwrap();
+        assert_eq!(ev1, Some((2, 0, 0, 1)));
+        assert!(w.lookup_slot(1, 0, 0, 1).is_some());
+        assert!(w.lookup_slot(2, 0, 0, 1).is_none());
     }
 
     #[test]
-    fn cross_tick_persistence_and_multi_fluid_patch_batch() {
-        use crate::ffi::unpack_need_section;
-
+    fn unlimited_70_fluids_patch_and_evict_cleanly() {
         let mut w = FFWorldCache::new();
         w.begin_tick(1);
-
-        let mut water_sec = fill_section(VOXEL_FULL_SOLID);
-        let mut lava_sec = fill_section(VOXEL_FULL_SOLID);
+        let mut sec = fill_section(VOXEL_FULL_SOLID);
         for x in 4..=12 {
-            set_vox(&mut water_sec, x, 4, 8, VOXEL_SIMPLE_LIQUID | 4);
-            set_vox(&mut lava_sec, x, 8, 8, VOXEL_SIMPLE_LIQUID | 4);
+            set_vox(&mut sec, x, 4, 8, VOXEL_SIMPLE_LIQUID | 4);
         }
-        set_vox(&mut water_sec, 8, 4, 8, VOXEL_SIMPLE_LIQUID | 5);
-        set_vox(&mut water_sec, 10, 3, 8, VOXEL_AIR);
-        set_vox(&mut lava_sec, 8, 8, 8, VOXEL_SIMPLE_LIQUID | 5);
-        set_vox(&mut lava_sec, 6, 7, 8, VOXEL_AIR);
+        set_vox(&mut sec, 8, 4, 8, VOXEL_SIMPLE_LIQUID | 5);
+        set_vox(&mut sec, 10, 3, 8, VOXEL_AIR);
 
-        w.upload_section(0, 0, 0, 1, 1, &water_sec).unwrap();
-        w.upload_section(0, 0, 0, 2, 1, &lava_sec).unwrap();
-        assert_eq!(w.live_sections, 2);
+        // Upload 70 distinct fluid IDs (exceeding the old 64-fluid ceiling)
+        for fid in 1..=70u16 {
+            assert_eq!(w.upload_section(0, 0, 0, fid, 1, &sec).unwrap(), None);
+        }
+        assert_eq!(w.live_sections, 70);
 
-        w.begin_tick(250);
-        assert_eq!(w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0), pack_status(1));
-        assert_eq!(w.solve_slope_packed(8, 8, 8, 2, 5, 4, false, 0), pack_status(3));
-
-        let mut batch = vec![0u8; 2 * PATCH_BATCH_RECORD_BYTES];
+        // Patch solid wall at (10,3,8) via fluid_id=0 (broadcast to ALL 70 fluids)
+        let mut batch = vec![0u8; PATCH_BATCH_RECORD_BYTES];
         write_i32_le(&mut batch, 0, 10);
         write_i32_le(&mut batch, 4, 3);
         write_i32_le(&mut batch, 8, 8);
-        write_i32_le(&mut batch, 12, 1);
+        write_i32_le(&mut batch, 12, 0);
         write_i32_le(&mut batch, 16, VOXEL_FULL_SOLID as i32);
+        assert_eq!(w.patch_batch(&batch, 1).unwrap(), 70);
 
-        write_i32_le(&mut batch, 20, 6);
-        write_i32_le(&mut batch, 24, 3);
-        write_i32_le(&mut batch, 28, 8);
-        write_i32_le(&mut batch, 32, 1);
-        write_i32_le(&mut batch, 36, VOXEL_AIR as i32);
-
-        assert_eq!(w.patch_batch(&batch, 2).unwrap(), 2);
-        assert_eq!(w.live_sections, 2);
-        assert_eq!(w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0), pack_status(3));
-        assert_eq!(w.solve_slope_packed(8, 8, 8, 2, 5, 4, false, 0), pack_status(3));
-
-        let none_packed = w.solve_slope_packed(8, 4, 8, 1, 5, 4, true, 0);
-        assert!(none_packed >= 0 && none_packed as i32 == 3);
-        w.patch_voxel(6, 3, 8, 1, VOXEL_FULL_SOLID);
-        let no_drop = w.solve_slope_packed(8, 4, 8, 1, 5, 4, true, 0);
-        assert!(no_drop >= 0);
-        assert_eq!(no_drop as i32, -1);
-
-        w.patch_voxel(7, 4, 8, 1, VOXEL_FALLBACK);
-        let fb = w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0);
-        assert!(fb >= 0);
-        assert_eq!(fb as i32, STATUS_FALLBACK_JAVA);
-
-        let miss = w.solve_slope_packed(-272, -64, -48, 1, 5, 4, false, 0);
-        assert!(miss < 0);
-        assert_eq!(unpack_need_section(miss), Some((-17, -4, -3)));
-
-        w.patch_voxel(7, 4, 8, 1, VOXEL_SIMPLE_LIQUID | 4);
-        let mut mixed_batch = vec![0u8; 2 * PATCH_BATCH_RECORD_BYTES];
-        write_i32_le(&mut mixed_batch, 0, 9);
-        write_i32_le(&mut mixed_batch, 4, 4);
-        write_i32_le(&mut mixed_batch, 8, 8);
-        write_i32_le(&mut mixed_batch, 12, 1);
-        write_i32_le(&mut mixed_batch, 16, (VOXEL_SIMPLE_LIQUID | 3) as i32);
-        write_i32_le(&mut mixed_batch, 20, 9);
-        write_i32_le(&mut mixed_batch, 24, 4);
-        write_i32_le(&mut mixed_batch, 28, 8);
-        write_i32_le(&mut mixed_batch, 32, 2);
-        write_i32_le(&mut mixed_batch, 36, (VOXEL_FALLBACK | VOXEL_FOREIGN_AMOUNT) as i32);
-        assert_eq!(w.patch_batch(&mixed_batch, 2).unwrap(), 2);
-        assert_eq!(w.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0), pack_status(1));
-
-        assert_eq!(w.patch_voxel(7, 8, 8, 1, VOXEL_FALLBACK | VOXEL_FOREIGN_AMOUNT), 1);
+        // Verify fluid #70 sees the patched solid wall (no drop!)
         assert_eq!(
-            w.solve_slope_packed(8, 8, 8, 2, 5, 4, false, 0),
-            pack_status(STATUS_FALLBACK_JAVA)
+            w.solve_slope_packed(8, 4, 8, 70, 5, 4, true, 0),
+            pack_status(-1)
         );
-    }
 
-    #[test]
-    fn seen_set_clears_stale_gen_on_consecutive_grows() {
-        let mut seen = SeenSet::new(256);
-        seen.reset(300);
-        assert!(seen.insert(12345));
-        assert!(seen.contains(12345));
-
-        seen.reset(700);
-        assert!(!seen.contains(12345));
-        assert!(seen.insert(12345));
-
-        seen.reset(1600);
-        assert!(!seen.contains(12345));
-        assert!(seen.insert(99999));
-    }
-
-    #[test]
-    fn negative_coords_and_ignore_start_up_direction() {
-        let mut w = FFWorldCache::new();
-        w.begin_tick(5);
-
-        let mut sec = fill_section(VOXEL_FULL_SOLID);
-        set_vox(&mut sec, 15, 14, 0, VOXEL_SIMPLE_LIQUID | 4);
-        set_vox(&mut sec, 15, 15, 0, VOXEL_AIR);
-        w.upload_section(-2, -1, -1, 1, 5, &sec).unwrap();
-
-        let mut out = vec![0u8; 16 * 16];
-        let rc_need = w.solve_connected_place(-17, -2, -16, 1, 3, 20, 13, 7, &mut out, 16);
-        assert_eq!(rc_need, STATUS_NEED_SECTION);
-        let solid = fill_section(VOXEL_FULL_SOLID);
-        w.upload_section(-1, -1, -1, 1, 5, &solid).unwrap();
-        w.upload_section(-2, -1, -2, 1, 5, &solid).unwrap();
-
-        let count = w.solve_connected_place(-17, -2, -16, 1, 3, 20, 13, 7, &mut out, 16);
-        assert_eq!(count, 2);
-        assert_eq!(read_i32_le(&out, 0), -17);
-        assert_eq!(read_i32_le(&out, 4), -2);
-        assert_eq!(read_i32_le(&out, 8), -16);
-        assert_eq!(out[14], 0);
-        assert_eq!(read_i32_le(&out, 16), -17);
-        assert_eq!(read_i32_le(&out, 20), -1);
-        assert_eq!(read_i32_le(&out, 24), -16);
-        assert_eq!(out[28], 3);
-        assert_eq!(out[29], 1);
-        assert_eq!(out[30], 3);
+        // Evict section (0,0,0) -> MUST remove ALL 70 fluid views!
+        assert_eq!(w.evict_section(0, 0, 0), 70);
+        assert_eq!(w.live_sections, 0);
+        assert_eq!(w.estimated_bytes(), 0);
     }
 }

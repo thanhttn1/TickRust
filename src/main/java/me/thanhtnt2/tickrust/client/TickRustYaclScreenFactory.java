@@ -342,6 +342,8 @@ final class TickRustYaclScreenFactory {
                 continue;
             }
             boolean warnOverlap = govEnabled && ("immersive_optimization".equals(eco.modId())
+                    || "doespotatotick".equals(eco.modId())
+                    || "collections_of_optimizations".equals(eco.modId())
                     || ("servercore".equals(eco.modId()) && scAr));
             boolean stoodDown = "STAND-DOWN".equals(eco.state());
 
@@ -988,18 +990,20 @@ final class TickRustYaclScreenFactory {
     }
 
     private static String governorOverlapWarningText(Predicate<String> modChecker) {
-        boolean hasIo = modChecker.test("immersive_optimization");
-        boolean hasSc = modChecker.test("servercore");
-        if (hasIo && hasSc) {
-            return "Immersive Optimization + ServerCore";
+        List<String> mods = new ArrayList<>(4);
+        if (modChecker.test("immersive_optimization")) {
+            mods.add("Immersive Optimization");
         }
-        if (hasIo) {
-            return "Immersive Optimization";
+        if (modChecker.test("servercore")) {
+            mods.add("ServerCore");
         }
-        if (hasSc) {
-            return "ServerCore";
+        if (modChecker.test("doespotatotick")) {
+            mods.add("DoesPotatoTick");
         }
-        return "";
+        if (modChecker.test("collections_of_optimizations")) {
+            mods.add("Collections of Optimizations");
+        }
+        return String.join(" + ", mods);
     }
 
     private static void applyCurrentCustomTuning(boolean specLoaded) {
@@ -1083,6 +1087,7 @@ final class TickRustYaclScreenFactory {
         m.put("rats", "Rats");
         m.put("fastleafdecay", "Fast Leaf Decay");
         m.put("treeharvester", "Tree Harvester");
+        m.put("doespotatotick", "DoesPotatoTick");
         m.put("mowziesmobs", "Mowzie's Mobs");
         m.put("divinerpg", "DivineRPG");
         m.put("ragdoll_reactions", "Ragdoll Reactions");

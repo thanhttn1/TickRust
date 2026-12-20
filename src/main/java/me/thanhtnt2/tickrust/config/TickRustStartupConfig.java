@@ -5,7 +5,10 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 
@@ -86,18 +89,18 @@ public final class TickRustStartupConfig {
         return logLevel.ordinal() >= 2;
     }
 
-    public boolean isModuleMixinEnabled(TickRustModuleId id) {
+    public synchronized boolean isModuleMixinEnabled(TickRustModuleId id) {
         if (!masterEnabled) {
             return false;
         }
         return Boolean.TRUE.equals(moduleMixins.getOrDefault(id, id.defaultEnabled()));
     }
 
-    public boolean getRawModuleMixinEnabled(TickRustModuleId id) {
+    public synchronized boolean getRawModuleMixinEnabled(TickRustModuleId id) {
         return Boolean.TRUE.equals(moduleMixins.getOrDefault(id, id.defaultEnabled()));
     }
 
-    public void setModuleMixinEnabled(TickRustModuleId id, boolean enabled) {
+    public synchronized void setModuleMixinEnabled(TickRustModuleId id, boolean enabled) {
         moduleMixins.put(id, enabled);
     }
 
@@ -115,9 +118,16 @@ public final class TickRustStartupConfig {
             boolean missingKeys = false;
             boolean hasLogLevel = false;
             boolean legacyDebug = false;
-            int foundModules = 0;
+            EnumSet<TickRustModuleId> foundModules = EnumSet.noneOf(TickRustModuleId.class);
+            boolean firstLine = true;
             for (String raw : lines) {
-                String line = stripComment(raw).trim();
+                if (firstLine) {
+                    firstLine = false;
+                    if (!raw.isEmpty() && raw.charAt(0) == '\uFEFF') {
+                        raw = raw.substring(1);
+                    }
+                }
+                String line = stripCommentOutsideQuotes(raw).trim();
                 if (line.isEmpty() || line.startsWith("[")) {
                     continue;
                 }
@@ -128,22 +138,35 @@ public final class TickRustStartupConfig {
                 String k = line.substring(0, eq).trim();
                 String v = stripQuotes(line.substring(eq + 1).trim());
                 if ("master_enabled".equals(k)) {
-                    masterEnabled = Boolean.parseBoolean(v);
+                    Boolean parsed = parseStrictBoolean(v);
+                    if (parsed != null) {
+                        masterEnabled = parsed;
+                    }
                 } else if ("log_level".equals(k)) {
                     logLevel = TickRustLogLevel.parseOrDefault(v, TickRustLogLevel.NORMAL);
                     hasLogLevel = true;
                 } else if ("debug_logging".equals(k)) {
-                    legacyDebug = Boolean.parseBoolean(v);
+                    Boolean parsed = parseStrictBoolean(v);
+                    if (parsed != null) {
+                        legacyDebug = parsed;
+                    }
                 } else if ("compat_create_and_sable".equals(k)) {
-                    boolean legacyVal = Boolean.parseBoolean(v);
-                    moduleMixins.put(TickRustModuleId.COMPAT_CREATE, legacyVal);
-                    moduleMixins.put(TickRustModuleId.COMPAT_SABLE, legacyVal);
+                    Boolean parsed = parseStrictBoolean(v);
+                    if (parsed != null) {
+                        moduleMixins.put(TickRustModuleId.COMPAT_CREATE, parsed);
+                        moduleMixins.put(TickRustModuleId.COMPAT_SABLE, parsed);
+                        foundModules.add(TickRustModuleId.COMPAT_CREATE);
+                        foundModules.add(TickRustModuleId.COMPAT_SABLE);
+                    }
                     missingKeys = true;
                 } else {
                     TickRustModuleId id = TickRustModuleId.byKey(k);
                     if (id != null) {
-                        moduleMixins.put(id, Boolean.parseBoolean(v));
-                        foundModules++;
+                        Boolean parsed = parseStrictBoolean(v);
+                        if (parsed != null) {
+                            moduleMixins.put(id, parsed);
+                        }
+                        foundModules.add(id);
                     }
                 }
             }
@@ -151,7 +174,7 @@ public final class TickRustStartupConfig {
                 logLevel = TickRustLogLevel.DEBUG;
                 missingKeys = true;
             }
-            if (!hasLogLevel || foundModules < TickRustModuleId.ALL.length) {
+            if (!hasLogLevel || foundModules.size() < TickRustModuleId.ALL.length) {
                 missingKeys = true;
             }
             if (missingKeys) {
@@ -175,18 +198,47 @@ public final class TickRustStartupConfig {
         sb.append("master_enabled = ").append(masterEnabled).append("\n");
         sb.append("log_level = \"").append(logLevel.name()).append("\"\n\n");
 
-        String[] categories = new String[]{"core", "hbm", "ntmspace", "industrial", "mobs"};
+        List<String> categories = new ArrayList<>();
+        categories.add("core");
+        categories.add("hbm");
+        categories.add("ntmspace");
+        categories.add("industrial");
+        categories.add("mobs");
+        for (TickRustModuleId id : TickRustModuleId.ALL) {
+            String cat = id.category();
+            if (!categories.contains(cat)) {
+                categories.add(cat);
+            }
+        }
         for (String cat : categories) {
-            sb.append("[").append(cat).append("]\n");
+            boolean hasAny = false;
             for (TickRustModuleId id : TickRustModuleId.ALL) {
                 if (cat.equals(id.category())) {
+                    if (!hasAny) {
+                        sb.append("[").append(cat).append("]\n");
+                        hasAny = true;
+                    }
                     sb.append("# ").append(id.displayName()).append("\n");
                     sb.append(id.key()).append(" = ").append(getRawModuleMixinEnabled(id)).append("\n");
                 }
             }
-            sb.append("\n");
+            if (hasAny) {
+                sb.append("\n");
+            }
         }
-        Files.writeString(configPath, sb.toString(), StandardCharsets.UTF_8);
+
+        Path targetDir = parent != null ? parent : Path.of(".");
+        Path tmp = Files.createTempFile(targetDir, FILE_NAME + ".", ".tmp");
+        try {
+            Files.writeString(tmp, sb.toString(), StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, configPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException moveEx) {
+                Files.move(tmp, configPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     public void saveQuietly() {
@@ -196,18 +248,63 @@ public final class TickRustStartupConfig {
         }
     }
 
-    public Map<TickRustModuleId, Boolean> snapshot() {
+    public synchronized Map<TickRustModuleId, Boolean> snapshot() {
         return new EnumMap<>(moduleMixins);
     }
 
-    private static String stripComment(String line) {
-        int hash = line.indexOf('#');
-        return hash >= 0 ? line.substring(0, hash) : line;
+    private static Boolean parseStrictBoolean(String value) {
+        if ("true".equalsIgnoreCase(value)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static String stripCommentOutsideQuotes(String line) {
+        boolean inDouble = false;
+        boolean inSingle = false;
+        boolean escaped = false;
+        int len = line.length();
+        for (int i = 0; i < len; i++) {
+            char c = line.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inDouble = false;
+                }
+                continue;
+            }
+            if (inSingle) {
+                if (c == '\'') {
+                    inSingle = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inDouble = true;
+            } else if (c == '\'') {
+                inSingle = true;
+            } else if (c == '#') {
+                return line.substring(0, i);
+            }
+        }
+        return line;
     }
 
     private static String stripQuotes(String value) {
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-            return value.substring(1, value.length() - 1);
+        if (value.length() >= 2) {
+            char first = value.charAt(0);
+            char last = value.charAt(value.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                return value.substring(1, value.length() - 1);
+            }
         }
         return value;
     }

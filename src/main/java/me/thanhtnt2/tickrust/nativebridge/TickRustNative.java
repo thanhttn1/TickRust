@@ -6,6 +6,7 @@ import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public final class TickRustNative {
     public static final int ERR_NULL_OR_INVALID_BUFFER = -1;
@@ -14,12 +15,26 @@ public final class TickRustNative {
     public static final int ERR_OUTPUT_CAPACITY = -4;
     public static final int ERR_PANIC_CAUGHT = -5;
     public static final int ERR_CONVERGENCE_OR_SOLVER = -6;
+    public static final int ERR_ALIASING_OVERLAP = -7;
     public static final int STATUS_FALLBACK_JAVA = -10;
     public static final int STATUS_NEED_SECTION = -11;
 
     private TickRustNative() {
     }
 
+    public static void checkWritableDirect(ByteBuffer buf) {
+        if (buf == null || !buf.isDirect() || buf.isReadOnly() || buf.order() != ByteOrder.LITTLE_ENDIAN) {
+            throw new IllegalArgumentException("Expected writable LITTLE_ENDIAN DirectByteBuffer");
+        }
+    }
+
+    public static void checkReadableDirect(ByteBuffer buf) {
+        if (buf == null || !buf.isDirect() || buf.order() != ByteOrder.LITTLE_ENDIAN) {
+            throw new IllegalArgumentException("Expected LITTLE_ENDIAN DirectByteBuffer");
+        }
+    }
+
+    // 1. Lifecycle / Arena (11)
     public static native int nativeAbiVersion();
 
     public static native int nativeCpuFeatures();
@@ -42,88 +57,64 @@ public final class TickRustNative {
 
     public static native int nativeArenaFree(long handle);
 
-    public static native int nativeCoreSolveAStar(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
-
-    public static native int nativeCoreEntitySpatialPush(int entityCount, ByteBuffer inputBuf, ByteBuffer outputBuf);
-
-    public static native int nativeCoreEntitySpatialMerge(
-            ByteBuffer inBuf,
-            int count,
-            double radiusXZ,
-            double radiusY,
-            ByteBuffer outPairsBuf,
-            int maxPairs
-    );
-
-    public static native int nativeCoreTrackerDiff(
-            int entityCount,
-            int playerCount,
-            ByteBuffer entityBuf,
-            ByteBuffer playerBuf,
-            ByteBuffer bitsetBuf,
-            ByteBuffer outDeltasBuf,
-            int outDeltasBytes
-    );
-
+    // 2. Core Kernels (9)
     public static native int nativeCoreExplosionDda(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
 
-    public static native double nativeCorePotentialEval(
+    public static native double nativeCorePotentialEvalSoa(
             int chargeCount,
+            int strideCap,
             double qx,
             double qy,
             double qz,
             double queryCharge,
-            ByteBuffer chargesBuf
+            ByteBuffer soaBuf
     );
 
-    public static native long nativeCoreVoxelCreateWorld();
+    public static native long nativeCoreBitVoxelCreateWorld();
 
-    public static native int nativeCoreVoxelUploadSection(long handle, int cx, int sy, int cz, ByteBuffer nibbles2048);
+    public static native long nativeCoreBitVoxelUploadSection(
+            long handle,
+            int cx,
+            int sy,
+            int cz,
+            int hasHazard,
+            ByteBuffer sectionBuf
+    );
 
-    public static native int nativeCoreVoxelPatchBatch(long handle, ByteBuffer inBuf, int count);
+    public static native int nativeCoreBitVoxelPatchBatch(long handle, ByteBuffer inBuf, int count);
 
-    public static native int nativeCoreVoxelEvictSection(long handle, int cx, int sy, int cz);
+    public static native int nativeCoreBitVoxelEvictSection(long handle, int cx, int sy, int cz);
 
-    public static native long nativeCoreVoxelRaycastLos(long handle, double x0, double y0, double z0, double x1, double y1, double z1);
+    public static native int nativeCoreBitVoxelEvictChunk(long handle, int cx, int cz);
 
-    public static native long nativeCoreVoxelSolveAStar(
+    public static native int nativeCoreNaturalSpawnBatch(
+            long handle,
+            ByteBuffer inSectionsBuf,
+            int sectionCount,
+            ByteBuffer playerBuf,
+            int playerCount,
+            int maxPerSection,
+            ByteBuffer outCandidatesBuf,
+            int maxCandidates
+    );
+
+    public static native long nativeCoreBitAStarSolve(
             long handle,
             int sx,
             int sy,
             int sz,
-            int tx,
-            int ty,
-            int tz,
+            ByteBuffer targetsBuf,
+            int targetCount,
             int maxNodes,
             int maxRange,
+            int accuracy,
+            int maxFallDist,
             int mobFlags,
             ByteBuffer outBuf,
             int outBytes
     );
 
-    public static native long nativeCoreGovernorRecordTick(
-            long tickDurationNs,
-            double targetMspt,
-            double tier2StartMs,
-            double tier3StartMs,
-            double hardCapMs,
-            int maxStride
-    );
-
-    public static native int nativeCoreGovernorReset();
-
-    public static native long nativeTelemetryCreate();
-
-    public static native int nativeTelemetryRecord(long handle, ByteBuffer samplesBuf, int sampleCount);
-
-    public static native int nativeTelemetryExportTop(long handle, int maxK, ByteBuffer outBuf, int outBytes);
-
-    public static native void nativeCoreTelemetryRecordHdr(int slotId, long durationNs);
-
-    public static native int nativeCoreTelemetryExportHdr(ByteBuffer outBuf, int maxSlots);
-
-    public static native int nativeCoreTelemetryResetHdr();
-
+    // 3. Compat HBM Radiation (15)
     public static native long nativeHbmRadCreateWorld();
 
     public static native int nativeHbmRadLoadChunk(long handle, int cx, int cz);
@@ -148,21 +139,45 @@ public final class TickRustNative {
 
     public static native int nativeHbmRadExportActiveSections(long handle, ByteBuffer outBuf, int outBytes);
 
-    public static native int nativeHbmNukeMk5March(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
+    public static native int nativeHbmRadExportPockets(long handle, int filterChunk, int cx, int cz, ByteBuffer outBuf, int outBytes);
 
+    public static native int nativeHbmRadDrainDirtySections(long handle, ByteBuffer outBuf, int maxCount);
+
+    public static native int nativeHbmRadMarkAllDirty(long handle);
+
+    // 4. Compat HBM Nuke & VNT (7)
     public static native int nativeHbmVntMarch(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
 
-    public static native long nativeHbmWeightedShareU128(long amount, long share, long total, long cap);
+    public static native int nativeHbmNukeMk5March(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
 
-    public static native int nativeHbmSolveDebitBatch(int count, long totalToDistribute, long totalWeight, int startCursor, ByteBuffer sharesBuf, ByteBuffer outDebitsBuf);
+    public static native long nativeHbmNukeMk5Create(
+            int ox,
+            int oy,
+            int oz,
+            int strength,
+            int radius,
+            int minX,
+            int minY,
+            int minZ,
+            int sx,
+            int sy,
+            int sz,
+            int totalRays,
+            int classCount,
+            int tableLen,
+            ByteBuffer tablesBuf
+    );
 
-    public static native int nativeHbmRbmkHeat2D(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
+    public static native int nativeHbmNukeMk5SetTables(long handle, int classCount, int tableLen, ByteBuffer tablesBuf);
 
-    public static native int nativeCompatFloodFill3D(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
+    public static native int nativeHbmNukeMk5UploadChunk(long handle, int cx, int cz, int chunkMinY, int chunkSy, ByteBuffer chunkClassesBuf);
 
+    public static native int nativeHbmNukeMk5StepRays(long handle, int startRay, int rayCount);
+
+    public static native int nativeHbmNukeMk5DrainCarved(long handle, int maxCoords, ByteBuffer outCoordsBuf);
+
+    // 5. Compat PipesNPhysics (2), Create OBB (1), FlowingFluids (7)
     public static native int nativeCompatPipesGaussianSolve(int n, ByteBuffer aBuf, ByteBuffer bBuf, ByteBuffer outXBuf);
-
-    public static native int nativeCompatPipesSparseCg(ByteBuffer inputBuf, int inputBytes, ByteBuffer outXBuf, int outXBytes);
 
     public static native int nativeCompatPipesSolveNetwork(ByteBuffer inBuf, int inBytes, ByteBuffer outBuf, int outBytes);
 
@@ -172,29 +187,48 @@ public final class TickRustNative {
 
     public static native int nativeCompatFFBeginTick(long handle, int tickEpoch);
 
-    public static native int nativeCompatFFUploadSection(long handle, int cx, int sy, int cz, int fluidId, int tickEpoch, ByteBuffer voxels4096);
-
-    public static native int nativeCompatFFPatchVoxel(long handle, int bx, int by, int bz, int fluidId, int encodedVoxel);
+    public static native int nativeCompatFFUploadSection(
+            long handle,
+            int cx,
+            int sy,
+            int cz,
+            int fluidId,
+            int tickEpoch,
+            ByteBuffer voxels4096,
+            ByteBuffer outEvicted16
+    );
 
     public static native int nativeCompatFFPatchBatch(long handle, ByteBuffer inBuf, int count);
 
     public static native int nativeCompatFFEvictSection(long handle, int cx, int sy, int cz);
 
-    public static native int nativeCompatFFSolveSlope(long handle, int ox, int oy, int oz, int fluidId, int myAmount, int maxDist, int mustFindDrop, int permIndex, ByteBuffer outMeta16);
+    public static native long nativeCompatFFSolveSlopePacked(
+            long handle,
+            int ox,
+            int oy,
+            int oz,
+            int fluidId,
+            int myAmount,
+            int maxDist,
+            int mustFindDrop,
+            int permIndex
+    );
 
-    public static native long nativeCompatFFSolveSlopePacked(long handle, int ox, int oy, int oz, int fluidId, int myAmount, int maxDist, int mustFindDrop, int permIndex);
+    public static native int nativeCompatFFSolveConnectedPlace(
+            long handle,
+            int ox,
+            int oy,
+            int oz,
+            int fluidId,
+            int amountToPlace,
+            int maxDepth,
+            int flags,
+            long rngSeed,
+            ByteBuffer outBuf,
+            int outCapacity
+    );
 
-    public static native int nativeCompatFFSolveConnectedPlace(long handle, int ox, int oy, int oz, int fluidId, int amountToPlace, int maxDepth, int flags, long rngSeed, ByteBuffer outBuf, int outCapacity);
-
-    public static native int nativeCompatNrBatchDda(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
-
-    public static native int nativeCompatSmogStep2D(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
-
-    public static native int nativeCompatSweptAabbVoxels(int boxCount, ByteBuffer entityBuf, ByteBuffer boxesBuf, ByteBuffer outBuf);
-
-    public static native int nativeCompatMekHeatStep(ByteBuffer inputBuf, int inputBytes, ByteBuffer outputBuf, int outputBytes);
-
-    // bit63=1: need-section [cx:22@34..55 | cz:22@12..33 | sy:12@0..11]; bit63=0: (int)packed status
+    // bit63=1: packed section [cx:22@34..55 | cz:22@12..33 | sy:12@0..11]; bit63=0: (int)packed status
     public static boolean isPackedNeedSection(long packed) {
         return packed < 0L;
     }

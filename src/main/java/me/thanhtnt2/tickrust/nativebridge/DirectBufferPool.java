@@ -2,8 +2,10 @@ package me.thanhtnt2.tickrust.nativebridge;
 
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 
+import java.lang.ref.Cleaner;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class DirectBufferPool {
@@ -15,14 +17,25 @@ public final class DirectBufferPool {
     private static final int MAX_SLOTS_PER_BUCKET = 4;
 
     private static final AtomicLong TOTAL_POOLED_BYTES = new AtomicLong(0L);
-    private static final ThreadLocal<LocalPool> LOCAL = ThreadLocal.withInitial(LocalPool::new);
+    private static final AtomicInteger CLEAR_EPOCH = new AtomicInteger(0);
+    private static final Cleaner CLEANER = Cleaner.create();
+    private static final ThreadLocal<LocalPool> LOCAL = new ThreadLocal<>();
+
+    static {
+        RuntimeFlags.registerNativeDisableCallback(DirectBufferPool::onNativeDisabled);
+    }
 
     private DirectBufferPool() {
     }
 
     public static Lease acquire(int minBytes) {
         int needed = Math.max(MIN_CAPACITY, nextPowerOfTwo(minBytes));
-        return LOCAL.get().acquire(needed);
+        LocalPool lp = LOCAL.get();
+        if (lp == null) {
+            lp = new LocalPool();
+            LOCAL.set(lp);
+        }
+        return lp.acquire(needed);
     }
 
     public static long pooledBytesEstimate() {
@@ -30,7 +43,17 @@ public final class DirectBufferPool {
     }
 
     public static void clearThreadLocalPool() {
-        LOCAL.get().clear();
+        LocalPool lp = LOCAL.get();
+        if (lp != null) {
+            lp.clear();
+            LOCAL.remove();
+        }
+    }
+
+    private static void onNativeDisabled() {
+        CLEAR_EPOCH.incrementAndGet();
+        clearThreadLocalPool();
+        RuntimeFlags.enqueueServerCleanup(DirectBufferPool::clearThreadLocalPool);
     }
 
     private static int nextPowerOfTwo(int v) {
@@ -48,6 +71,18 @@ public final class DirectBufferPool {
         }
         int idx = 31 - Integer.numberOfLeadingZeros(cap) - MIN_SHIFT;
         return idx >= 0 && idx < BUCKET_COUNT ? idx : -1;
+    }
+
+    private static final class PoolAccounting implements Runnable {
+        final AtomicLong ownedBytes = new AtomicLong(0L);
+
+        @Override
+        public void run() {
+            long rem = ownedBytes.getAndSet(0L);
+            if (rem > 0L) {
+                TOTAL_POOLED_BYTES.addAndGet(-rem);
+            }
+        }
     }
 
     public static final class Lease implements AutoCloseable {
@@ -83,10 +118,22 @@ public final class DirectBufferPool {
     }
 
     private static final class LocalPool {
+        private final Thread ownerThread = Thread.currentThread();
+        private final PoolAccounting accounting = new PoolAccounting();
         private final ByteBuffer[][] stacks = new ByteBuffer[BUCKET_COUNT][MAX_SLOTS_PER_BUCKET];
         private final int[] tops = new int[BUCKET_COUNT];
+        private int seenClearEpoch = CLEAR_EPOCH.get();
+
+        LocalPool() {
+            CLEANER.register(this, this.accounting);
+        }
 
         Lease acquire(int cap) {
+            int globalEpoch = CLEAR_EPOCH.get();
+            if (seenClearEpoch != globalEpoch) {
+                clear();
+                seenClearEpoch = globalEpoch;
+            }
             int idx = bucketIndex(cap);
             if (idx >= 0) {
                 int top = tops[idx];
@@ -104,10 +151,16 @@ public final class DirectBufferPool {
             boolean poolable = false;
             if (idx >= 0) {
                 long maxCap = RuntimeFlags.getMaxOffheapBufferBytes();
-                long prev = TOTAL_POOLED_BYTES.get();
-                if (prev + cap <= maxCap) {
-                    TOTAL_POOLED_BYTES.addAndGet(cap);
-                    poolable = true;
+                while (true) {
+                    long prev = TOTAL_POOLED_BYTES.get();
+                    if (prev + cap > maxCap) {
+                        break;
+                    }
+                    if (TOTAL_POOLED_BYTES.compareAndSet(prev, prev + cap)) {
+                        accounting.ownedBytes.addAndGet(cap);
+                        poolable = true;
+                        break;
+                    }
                 }
             }
             return new Lease(fresh, this, idx, poolable);
@@ -115,8 +168,19 @@ public final class DirectBufferPool {
 
         void release(ByteBuffer buf, int idx) {
             int cap = buf.capacity();
+            if (Thread.currentThread() != ownerThread) {
+                accounting.ownedBytes.addAndGet(-cap);
+                TOTAL_POOLED_BYTES.addAndGet(-cap);
+                return;
+            }
+            int globalEpoch = CLEAR_EPOCH.get();
+            if (seenClearEpoch != globalEpoch) {
+                clear();
+                seenClearEpoch = globalEpoch;
+            }
             if (idx < 0 || idx >= BUCKET_COUNT || tops[idx] >= MAX_SLOTS_PER_BUCKET
                     || TOTAL_POOLED_BYTES.get() > RuntimeFlags.getMaxOffheapBufferBytes()) {
+                accounting.ownedBytes.addAndGet(-cap);
                 TOTAL_POOLED_BYTES.addAndGet(-cap);
                 return;
             }
@@ -140,6 +204,7 @@ public final class DirectBufferPool {
                 tops[i] = 0;
             }
             if (freed > 0L) {
+                accounting.ownedBytes.addAndGet(-freed);
                 TOTAL_POOLED_BYTES.addAndGet(-freed);
             }
         }

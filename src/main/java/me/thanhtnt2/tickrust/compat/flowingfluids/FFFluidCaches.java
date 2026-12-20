@@ -1,5 +1,6 @@
 package me.thanhtnt2.tickrust.compat.flowingfluids;
 
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import net.minecraft.core.BlockPos;
@@ -24,6 +25,7 @@ import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 public final class FFFluidCaches {
     private static final int MAX_LUT_FLUIDS = 64;
@@ -32,11 +34,11 @@ public final class FFFluidCaches {
     private static volatile IdentityHashMap<Holder<Biome>, Boolean> infiniteBiomeMap = new IdentityHashMap<>(64);
 
     private static final Object NON_DISPLACER_LOCK = new Object();
-    private static volatile byte[][] nonDisplacerLuts = new byte[MAX_LUT_FLUIDS][];
+    private static final AtomicReferenceArray<byte[]> NON_DISPLACER_LUTS = new AtomicReferenceArray<>(MAX_LUT_FLUIDS);
     private static final Map<Fluid, Map<BlockState, Boolean>> NON_DISPLACER_FALLBACK = new ConcurrentHashMap<>(8);
 
     private static final Object VOXEL_LUT_LOCK = new Object();
-    private static volatile byte[][] fluidVoxelLuts = new byte[MAX_LUT_FLUIDS][];
+    private static final AtomicReferenceArray<byte[]> FLUID_VOXEL_LUTS = new AtomicReferenceArray<>(MAX_LUT_FLUIDS);
 
     private static final Object LUT_LOCK = new Object();
     private static volatile IdentityHashMap<Fluid, FluidState[]> fluidStateLut = new IdentityHashMap<>(16);
@@ -61,6 +63,8 @@ public final class FFFluidCaches {
     private static volatile IdentityHashMap<Class<?>, Boolean> standardFluidClassMap = new IdentityHashMap<>(16);
 
     static {
+        TickRust.registerTagsUpdatedHook(FFFluidCaches::invalidateTagCaches);
+        TickRust.registerUnloadHook(FFFluidCaches::clearAll);
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_FLOWING_FLUIDS, FFFluidCaches::clearAll);
     }
 
@@ -72,11 +76,15 @@ public final class FFFluidCaches {
             infiniteBiomeMap = new IdentityHashMap<>(64);
         }
         synchronized (NON_DISPLACER_LOCK) {
-            nonDisplacerLuts = new byte[MAX_LUT_FLUIDS][];
+            for (int i = 0; i < MAX_LUT_FLUIDS; i++) {
+                NON_DISPLACER_LUTS.set(i, null);
+            }
             NON_DISPLACER_FALLBACK.clear();
         }
         synchronized (VOXEL_LUT_LOCK) {
-            fluidVoxelLuts = new byte[MAX_LUT_FLUIDS][];
+            for (int i = 0; i < MAX_LUT_FLUIDS; i++) {
+                FLUID_VOXEL_LUTS.set(i, null);
+            }
         }
         synchronized (LUT_LOCK) {
             fluidStateLut = new IdentityHashMap<>(16);
@@ -105,11 +113,15 @@ public final class FFFluidCaches {
             infiniteBiomeMap = new IdentityHashMap<>(64);
         }
         synchronized (NON_DISPLACER_LOCK) {
-            nonDisplacerLuts = new byte[MAX_LUT_FLUIDS][];
+            for (int i = 0; i < MAX_LUT_FLUIDS; i++) {
+                NON_DISPLACER_LUTS.set(i, null);
+            }
             NON_DISPLACER_FALLBACK.clear();
         }
         synchronized (VOXEL_LUT_LOCK) {
-            fluidVoxelLuts = new byte[MAX_LUT_FLUIDS][];
+            for (int i = 0; i < MAX_LUT_FLUIDS; i++) {
+                FLUID_VOXEL_LUTS.set(i, null);
+            }
         }
     }
 
@@ -143,10 +155,11 @@ public final class FFFluidCaches {
     }
 
     public static Boolean getNonDisplacer(Fluid fluid, BlockState state) {
-        int fluidId = getExistingFluidId(fluid);
+        Fluid canonical = canonicalFluid(fluid);
+        int fluidId = getExistingFluidId(canonical);
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
         if (fluidId > 0 && fluidId < MAX_LUT_FLUIDS && stateId >= 0) {
-            byte[] lut = nonDisplacerLuts[fluidId];
+            byte[] lut = NON_DISPLACER_LUTS.get(fluidId);
             if (lut != null && stateId < lut.length) {
                 byte v = lut[stateId];
                 if (v != 0) {
@@ -155,16 +168,17 @@ public final class FFFluidCaches {
             }
             return null;
         }
-        Map<BlockState, Boolean> inner = NON_DISPLACER_FALLBACK.get(fluid);
+        Map<BlockState, Boolean> inner = NON_DISPLACER_FALLBACK.get(canonical);
         return inner == null ? null : inner.get(state);
     }
 
     public static void putNonDisplacer(Fluid fluid, BlockState state, boolean value) {
-        int fluidId = getOrAssignFluidId(fluid);
+        Fluid canonical = canonicalFluid(fluid);
+        int fluidId = getOrAssignFluidId(canonical);
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
         byte encoded = value ? (byte) 2 : (byte) 1;
         if (fluidId > 0 && fluidId < MAX_LUT_FLUIDS && stateId >= 0) {
-            byte[] lut = nonDisplacerLuts[fluidId];
+            byte[] lut = NON_DISPLACER_LUTS.get(fluidId);
             if (lut != null && stateId < lut.length) {
                 if (lut[stateId] == encoded) {
                     return;
@@ -172,11 +186,13 @@ public final class FFFluidCaches {
                 lut[stateId] = encoded;
                 return;
             }
-            byte[] grown = ensureNonDisplacerLut(fluidId, stateId);
-            grown[stateId] = encoded;
+            synchronized (NON_DISPLACER_LOCK) {
+                byte[] grown = ensureNonDisplacerLutLocked(fluidId, stateId);
+                grown[stateId] = encoded;
+            }
             return;
         }
-        Map<BlockState, Boolean> inner = NON_DISPLACER_FALLBACK.get(fluid);
+        Map<BlockState, Boolean> inner = NON_DISPLACER_FALLBACK.get(canonical);
         if (inner != null) {
             Boolean existing = inner.get(state);
             if (existing != null && existing.booleanValue() == value) {
@@ -184,37 +200,36 @@ public final class FFFluidCaches {
             }
         }
         synchronized (NON_DISPLACER_LOCK) {
-            Map<BlockState, Boolean> map = NON_DISPLACER_FALLBACK.computeIfAbsent(fluid, f -> new ConcurrentHashMap<>(128));
+            Map<BlockState, Boolean> map = NON_DISPLACER_FALLBACK.computeIfAbsent(canonical, f -> new ConcurrentHashMap<>(128));
             if (map.size() < 8192) {
                 map.put(state, value);
             }
         }
     }
 
-    private static byte[] ensureNonDisplacerLut(int fluidId, int stateId) {
-        synchronized (NON_DISPLACER_LOCK) {
-            byte[][] table = nonDisplacerLuts;
-            byte[] cur = table[fluidId];
-            if (cur != null && stateId < cur.length) {
-                return cur;
-            }
-            int minSize = Math.max(stateId + 1, Math.max(1024, Block.BLOCK_STATE_REGISTRY.size()));
-            int newCap = cur == null ? minSize : Math.max(minSize, cur.length << 1);
-            byte[] next = cur == null ? new byte[newCap] : Arrays.copyOf(cur, newCap);
-            table[fluidId] = next;
-            return next;
+    private static byte[] ensureNonDisplacerLutLocked(int fluidId, int stateId) {
+        byte[] cur = NON_DISPLACER_LUTS.get(fluidId);
+        if (cur != null && stateId < cur.length) {
+            return cur;
         }
+        int minSize = Math.max(stateId + 1, Math.max(1024, Block.BLOCK_STATE_REGISTRY.size()));
+        int newCap = cur == null ? minSize : Math.max(minSize, cur.length << 1);
+        byte[] next = cur == null ? new byte[newCap] : Arrays.copyOf(cur, newCap);
+        NON_DISPLACER_LUTS.set(fluidId, next);
+        return next;
     }
 
     public static byte[] getVoxelLut(int fluidId) {
         if (fluidId <= 0 || fluidId >= MAX_LUT_FLUIDS) {
             return null;
         }
-        byte[] lut = fluidVoxelLuts[fluidId];
+        byte[] lut = FLUID_VOXEL_LUTS.get(fluidId);
         if (lut != null) {
             return lut;
         }
-        return ensureVoxelLut(fluidId, Math.max(1024, Block.BLOCK_STATE_REGISTRY.size()));
+        synchronized (VOXEL_LUT_LOCK) {
+            return ensureVoxelLutLocked(fluidId, Math.max(1024, Block.BLOCK_STATE_REGISTRY.size()) - 1);
+        }
     }
 
     public static byte encodeVoxelCached(BlockState bs, Fluid canonicalFluid, int fluidId, byte[] lut) {
@@ -231,29 +246,28 @@ public final class FFFluidCaches {
             lut[stateId] = computed;
             return computed;
         }
-        byte[] grown = ensureVoxelLut(fluidId, stateId);
-        byte v = grown[stateId];
-        if (v != 0) {
-            return v;
-        }
         byte computed = encodeVoxelSlow(bs, canonicalFluid);
-        grown[stateId] = computed;
-        return computed;
+        synchronized (VOXEL_LUT_LOCK) {
+            byte[] grown = ensureVoxelLutLocked(fluidId, stateId);
+            byte existing = grown[stateId];
+            if (existing != 0) {
+                return existing;
+            }
+            grown[stateId] = computed;
+            return computed;
+        }
     }
 
-    private static byte[] ensureVoxelLut(int fluidId, int minIndex) {
-        synchronized (VOXEL_LUT_LOCK) {
-            byte[][] table = fluidVoxelLuts;
-            byte[] cur = table[fluidId];
-            if (cur != null && minIndex < cur.length) {
-                return cur;
-            }
-            int minSize = Math.max(minIndex + 1, Math.max(1024, Block.BLOCK_STATE_REGISTRY.size()));
-            int newCap = cur == null ? minSize : Math.max(minSize, cur.length << 1);
-            byte[] next = cur == null ? new byte[newCap] : Arrays.copyOf(cur, newCap);
-            table[fluidId] = next;
-            return next;
+    private static byte[] ensureVoxelLutLocked(int fluidId, int minIndex) {
+        byte[] cur = FLUID_VOXEL_LUTS.get(fluidId);
+        if (cur != null && minIndex < cur.length) {
+            return cur;
         }
+        int minSize = Math.max(minIndex + 1, Math.max(1024, Block.BLOCK_STATE_REGISTRY.size()));
+        int newCap = cur == null ? minSize : Math.max(minSize, cur.length << 1);
+        byte[] next = cur == null ? new byte[newCap] : Arrays.copyOf(cur, newCap);
+        FLUID_VOXEL_LUTS.set(fluidId, next);
+        return next;
     }
 
     public static byte encodeVoxelSlow(BlockState bs, Fluid canonicalFluid) {
@@ -454,6 +468,11 @@ public final class FFFluidCaches {
             return (byte) FFRustWorldBridge.VOXEL_FALLBACK;
         }
         return (byte) FFRustWorldBridge.VOXEL_FALLBACK;
+    }
+
+    private static Fluid canonicalFluid(Fluid fluid) {
+        Fluid src = FFFluidUtils.sourceOf(fluid);
+        return src != null ? src : fluid;
     }
 
     public static int getExistingFluidId(Fluid canonicalFluid) {

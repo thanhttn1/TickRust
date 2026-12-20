@@ -1,11 +1,16 @@
 package me.thanhtnt2.tickrust.config;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class RuntimeFlags {
+    private static final VarHandle BOOL_ARRAY_VH = MethodHandles.arrayElementVarHandle(boolean[].class);
+
     private static volatile boolean masterEnabled = true;
     private static volatile boolean nativeEnabled = true;
     private static volatile int rustWorkerThreads = 0;
@@ -31,15 +36,59 @@ public final class RuntimeFlags {
     private static final List<Runnable>[] DISABLE_CALLBACKS = new List[TickRustModuleId.ALL.length];
     private static final List<Runnable> NATIVE_DISABLE_CALLBACKS = new CopyOnWriteArrayList<>();
 
+    private static volatile Thread serverThread;
+    private static final ConcurrentLinkedQueue<Runnable> DEFERRED_SERVER_CLEANUP = new ConcurrentLinkedQueue<>();
+
     static {
         for (TickRustModuleId id : TickRustModuleId.ALL) {
-            MODULE_FLAGS[id.ordinal()] = id.defaultEnabled();
+            BOOL_ARRAY_VH.setRelease(MODULE_FLAGS, id.ordinal(), id.defaultEnabled());
             DISABLE_CALLBACKS[id.ordinal()] = new CopyOnWriteArrayList<>();
         }
-        governorEnabled = masterEnabled && MODULE_FLAGS[TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.ordinal()];
+        governorEnabled = masterEnabled && getModuleFlag(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.ordinal());
     }
 
     private RuntimeFlags() {
+    }
+
+    private static boolean getModuleFlag(int ord) {
+        return (boolean) BOOL_ARRAY_VH.getAcquire(MODULE_FLAGS, ord);
+    }
+
+    public static void bindServerThread(Thread thread) {
+        serverThread = thread;
+    }
+
+    public static void clearServerThread() {
+        serverThread = null;
+    }
+
+    public static boolean isOnServerThread() {
+        Thread st = serverThread;
+        return st != null && Thread.currentThread() == st;
+    }
+
+    public static void enqueueServerCleanup(Runnable task) {
+        if (task == null) {
+            return;
+        }
+        if (isOnServerThread()) {
+            try {
+                task.run();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        DEFERRED_SERVER_CLEANUP.offer(task);
+    }
+
+    public static void drainServerCleanupQueue() {
+        Runnable task;
+        while ((task = DEFERRED_SERVER_CLEANUP.poll()) != null) {
+            try {
+                task.run();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public static boolean isMasterEnabled() {
@@ -127,11 +176,11 @@ public final class RuntimeFlags {
     }
 
     public static boolean isEnabled(TickRustModuleId id) {
-        return masterEnabled && MODULE_FLAGS[id.ordinal()];
+        return masterEnabled && getModuleFlag(id.ordinal());
     }
 
     public static boolean getRawModuleEnabled(TickRustModuleId id) {
-        return MODULE_FLAGS[id.ordinal()];
+        return getModuleFlag(id.ordinal());
     }
 
     public static int countEnabledModules() {
@@ -139,8 +188,8 @@ public final class RuntimeFlags {
             return 0;
         }
         int c = 0;
-        for (boolean f : MODULE_FLAGS) {
-            if (f) {
+        for (int i = 0; i < MODULE_FLAGS.length; i++) {
+            if (getModuleFlag(i)) {
                 c++;
             }
         }
@@ -158,7 +207,7 @@ public final class RuntimeFlags {
     public static synchronized void setMasterEnabled(boolean enabled) {
         boolean wasEnabled = masterEnabled;
         masterEnabled = enabled;
-        governorEnabled = masterEnabled && MODULE_FLAGS[TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.ordinal()];
+        governorEnabled = masterEnabled && getModuleFlag(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.ordinal());
         if (wasEnabled && !enabled) {
             for (TickRustModuleId id : TickRustModuleId.ALL) {
                 fireDisableCallbacks(id);
@@ -266,14 +315,13 @@ public final class RuntimeFlags {
         GOVERNOR_ALLOWLIST_VERSION.incrementAndGet();
     }
 
-    public static synchronized void setModuleEnabled(TickRustModuleId id, boolean enabled) {
+    public static void setModuleEnabled(TickRustModuleId id, boolean enabled) {
         int ord = id.ordinal();
-        boolean wasActive = masterEnabled && MODULE_FLAGS[ord];
-        MODULE_FLAGS[ord] = enabled;
+        boolean prev = (boolean) BOOL_ARRAY_VH.getAndSet(MODULE_FLAGS, ord, enabled);
         if (id == TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR) {
             governorEnabled = masterEnabled && enabled;
         }
-        if (wasActive && !enabled) {
+        if (masterEnabled && prev && !enabled) {
             fireDisableCallbacks(id);
         }
     }
@@ -290,30 +338,36 @@ public final class RuntimeFlags {
         governorClosePlayerRadius = 24;
         setGovernorCustomAllowlist(List.of());
         for (TickRustModuleId id : TickRustModuleId.ALL) {
-            MODULE_FLAGS[id.ordinal()] = id.defaultEnabled();
+            BOOL_ARRAY_VH.setRelease(MODULE_FLAGS, id.ordinal(), id.defaultEnabled());
         }
-        governorEnabled = masterEnabled && MODULE_FLAGS[TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.ordinal()];
+        governorEnabled = masterEnabled && getModuleFlag(TickRustModuleId.CORE_ADAPTIVE_MSPT_GOVERNOR.ordinal());
     }
 
     private static double clamp(double v, double min, double max) {
         return Math.max(min, Math.min(max, v));
     }
 
+    private static void dispatchCleanup(Runnable r) {
+        Thread st = serverThread;
+        if (st != null && st.isAlive()) {
+            enqueueServerCleanup(r);
+            return;
+        }
+        try {
+            r.run();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void fireDisableCallbacks(TickRustModuleId id) {
         for (Runnable r : DISABLE_CALLBACKS[id.ordinal()]) {
-            try {
-                r.run();
-            } catch (Throwable ignored) {
-            }
+            dispatchCleanup(r);
         }
     }
 
     private static void fireNativeDisableCallbacks() {
         for (Runnable r : NATIVE_DISABLE_CALLBACKS) {
-            try {
-                r.run();
-            } catch (Throwable ignored) {
-            }
+            dispatchCleanup(r);
         }
     }
 }

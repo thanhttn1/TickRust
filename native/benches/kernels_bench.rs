@@ -6,36 +6,89 @@ fn bench_core_and_compat_kernels(c: &mut Criterion) {
         b.iter(|| black_box(ffi::detect_cpu_features()))
     });
 
-    let mut charges = vec![0u8; 256 * 32];
-    for i in 0..256 {
-        ffi::write_f64_le(&mut charges, i * 32, (i as f64) * 1.5);
-        ffi::write_f64_le(&mut charges, i * 32 + 8, 64.0);
-        ffi::write_f64_le(&mut charges, i * 32 + 16, ((i * 7) % 64) as f64);
-        ffi::write_f64_le(&mut charges, i * 32 + 24, 1.25);
+    let stride_cap = 256usize;
+    let mut charges_soa = vec![0u8; stride_cap * 32];
+    let plane = stride_cap * 8;
+    for i in 0..stride_cap {
+        ffi::write_f64_le(&mut charges_soa, i * 8, (i as f64) * 1.5);
+        ffi::write_f64_le(&mut charges_soa, plane + i * 8, 64.0);
+        ffi::write_f64_le(&mut charges_soa, plane * 2 + i * 8, ((i * 7) % 64) as f64);
+        ffi::write_f64_le(&mut charges_soa, plane * 3 + i * 8, 1.25);
     }
-    c.bench_function("core_potential_256_charges", |b| {
+    c.bench_function("core_potential_soa_256", |b| {
         b.iter(|| {
-            black_box(core::potential::eval_potential_energy(
+            black_box(core::potential::eval_potential_soa(
                 256,
+                stride_cap,
                 12.5,
                 64.0,
                 12.5,
                 1.0,
-                black_box(&charges),
+                black_box(&charges_soa),
             ))
         })
     });
 
-    c.bench_function("hbm_weighted_share_u128", |b| {
+    let mut bit_world = core::bit_voxel::BitVoxelWorld::new();
+    let mut sec_buf = vec![0u8; core::bit_voxel::BIT_SECTION_BASE_BYTES];
+    for lx in 0..16usize {
+        for lz in 0..16usize {
+            let (w, bit) = core::bit_voxel::BitSection::word_bit(lx, 4, lz);
+            let cur = ffi::read_u64_le(&sec_buf, w * 8);
+            ffi::write_u64_le(&mut sec_buf, w * 8, cur | bit);
+        }
+    }
+    for cx in -2..=2 {
+        for cz in -2..=2 {
+            bit_world
+                .upload_section(cx, 0, cz, false, &sec_buf)
+                .unwrap();
+        }
+    }
+    let mut targets = [0u8; 12];
+    ffi::write_i32_le(&mut targets, 0, 24);
+    ffi::write_i32_le(&mut targets, 4, 5);
+    ffi::write_i32_le(&mut targets, 8, 24);
+    let mut astar_out = vec![0u8; 16_384];
+    c.bench_function("core_bit_astar_flat_bidir_34", |b| {
         b.iter(|| {
-            black_box(compat::hbm_net::weighted_share_u128(
-                black_box(9_000_000_000_000),
-                black_box(333_333_333),
-                black_box(1_000_000_000),
-                black_box(5_000_000_000_000),
+            black_box(core::bit_astar::solve_bit_astar(
+                &bit_world,
+                0,
+                5,
+                0,
+                black_box(&targets),
+                1,
+                2048,
+                48,
+                0,
+                3,
+                core::bit_astar::MOB_TALL_2,
+                &mut astar_out,
             ))
         })
     });
+
+    let mut spawn_secs = [0u8; 12];
+    let mut spawn_out = vec![0u8; 16 * 16];
+    let mut players = [0u8; 24];
+    ffi::write_f64_le(&mut players, 0, 48.0);
+    ffi::write_f64_le(&mut players, 8, 5.0);
+    ffi::write_f64_le(&mut players, 16, 8.0);
+    c.bench_function("core_natural_spawn_section", |b| {
+        b.iter(|| {
+            black_box(bit_world.natural_spawn_batch(
+                black_box(&spawn_secs),
+                1,
+                black_box(&players),
+                1,
+                4,
+                &mut spawn_out,
+                16,
+            ))
+        })
+    });
+    let _ = &mut spawn_secs;
 
     let n = 32usize;
     let mut a_buf = vec![0u8; n * n * 8];
@@ -62,34 +115,6 @@ fn bench_core_and_compat_kernels(c: &mut Criterion) {
         })
     });
 
-    let mn = 64usize;
-    let me = 63usize;
-    let mut mek_in = vec![0u8; 8 + mn * 40 + me * 8];
-    let mut mek_out = vec![0u8; 16 + mn * 8];
-    ffi::write_i32_le(&mut mek_in, 0, mn as i32);
-    ffi::write_i32_le(&mut mek_in, 4, me as i32);
-    for i in 0..mn {
-        let off = 8 + i * 40;
-        ffi::write_f64_le(&mut mek_in, off, if i == 0 { 1200.0 } else { 300.0 });
-        ffi::write_f64_le(&mut mek_in, off + 8, 1.0);
-        ffi::write_f64_le(&mut mek_in, off + 16, 2.0);
-        ffi::write_f64_le(&mut mek_in, off + 24, 50.0);
-        ffi::write_f64_le(&mut mek_in, off + 32, 300.0);
-    }
-    for k in 0..me {
-        let off = 8 + mn * 40 + k * 8;
-        ffi::write_i32_le(&mut mek_in, off, k as i32);
-        ffi::write_i32_le(&mut mek_in, off + 4, (k + 1) as i32);
-    }
-    c.bench_function("mek_heat_64_nodes", |b| {
-        b.iter(|| {
-            black_box(compat::mek_heat::solve_mek_heat_network(
-                black_box(&mek_in),
-                &mut mek_out,
-            ))
-        })
-    });
-
     let mut ff_world = compat::flowing_fluids::FFWorldCache::new();
     ff_world.begin_tick(1);
     let mut sec = vec![compat::flowing_fluids::VOXEL_FULL_SOLID; 4096];
@@ -101,11 +126,8 @@ fn bench_core_and_compat_kernels(c: &mut Criterion) {
     sec[(4 << 8) | (8 << 4) | 8] = compat::flowing_fluids::VOXEL_SIMPLE_LIQUID | 5;
     sec[(3 << 8) | (8 << 4) | 11] = compat::flowing_fluids::VOXEL_AIR;
     ff_world.upload_section(0, 0, 0, 1, 1, &sec).unwrap();
-    let mut ff_meta = [0u8; 16];
-    c.bench_function("ff_solve_slope_r4", |b| {
-        b.iter(|| {
-            black_box(ff_world.solve_slope(8, 4, 8, 1, 5, 4, false, 0, &mut ff_meta))
-        })
+    c.bench_function("ff_solve_slope_packed_r4", |b| {
+        b.iter(|| black_box(ff_world.solve_slope_packed(8, 4, 8, 1, 5, 4, false, 0)))
     });
 
     let pn = 64usize;

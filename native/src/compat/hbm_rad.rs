@@ -9,12 +9,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 const MAX_POCKETS: usize = 64;
 const NO_POCKET: u8 = 255;
+const WORLD_BASE_BYTES: usize = 4096;
+const SECTION_MAP_OVERHEAD: usize = 64;
+const PRUNE_SECTION_THRESHOLD: usize = 4096;
 
 #[inline]
 fn section_key(cx: i32, sy: i32, cz: i32) -> i64 {
-    ((cx as i64 & 0x3F_FFFF) << 42)
-        | ((cz as i64 & 0x3F_FFFF) << 20)
-        | (sy as i64 & 0xF_FFFF)
+    ((cx as i64 & 0x3F_FFFF) << 42) | ((cz as i64 & 0x3F_FFFF) << 20) | (sy as i64 & 0xF_FFFF)
 }
 
 #[inline]
@@ -29,6 +30,7 @@ pub struct SectionRad {
     pub uniform_open: bool,
     pub pocket_count: u8,
     pub volumes: [u16; MAX_POCKETS],
+    pub rep_voxel: [u16; MAX_POCKETS],
     pub densities: [f64; MAX_POCKETS],
     pub backup: [f64; MAX_POCKETS],
     pub pocket_of: Option<Box<[u8; 4096]>>,
@@ -37,9 +39,11 @@ pub struct SectionRad {
 }
 
 impl SectionRad {
-    pub fn new_uniform(cx: i32, sy: i32, cz: i32) -> Self {
+    pub fn new_initial(cx: i32, sy: i32, cz: i32) -> Self {
         let mut volumes = [0u16; MAX_POCKETS];
+        let mut rep_voxel = [0u16; MAX_POCKETS];
         volumes[0] = 4096;
+        rep_voxel[0] = (8 << 8) | (8 << 4) | 8;
         Self {
             cx,
             sy,
@@ -47,11 +51,13 @@ impl SectionRad {
             uniform_open: true,
             pocket_count: 1,
             volumes,
+            rep_voxel,
             densities: [0.0; MAX_POCKETS],
             backup: [0.0; MAX_POCKETS],
             pocket_of: None,
             max_density: 0.0,
-            dirty_geometry: false,
+            // Mark dirty until RadiationWalls.isWall geometry has been uploaded (TR-AUD-009).
+            dirty_geometry: true,
         }
     }
 
@@ -113,6 +119,7 @@ impl SectionRad {
         };
 
         self.volumes = [0u16; MAX_POCKETS];
+        self.rep_voxel = [0u16; MAX_POCKETS];
         self.densities = [0.0; MAX_POCKETS];
         self.backup = [0.0; MAX_POCKETS];
         self.dirty_geometry = false;
@@ -121,6 +128,7 @@ impl SectionRad {
             self.uniform_open = true;
             self.pocket_count = 1;
             self.volumes[0] = 4096;
+            self.rep_voxel[0] = (8 << 8) | (8 << 4) | 8;
             self.pocket_of = None;
             if let Some(ref old) = old_voxel_rad {
                 let total: f64 = old.iter().sum();
@@ -150,6 +158,7 @@ impl SectionRad {
                 continue;
             }
             let pid = if pocket_id < MAX_POCKETS {
+                self.rep_voxel[pocket_id] = start as u16;
                 pocket_id
             } else {
                 MAX_POCKETS - 1
@@ -240,6 +249,7 @@ impl SectionRad {
         Ok(())
     }
 
+    #[inline]
     fn memory_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + if self.pocket_of.is_some() { 4096 } else { 0 }
     }
@@ -249,6 +259,8 @@ pub struct HbmRadiationWorld {
     sections: FxHashMap<i64, SectionRad>,
     active_sections: FxHashSet<i64>,
     loaded_chunks: FxHashSet<i64>,
+    dirty_sections: FxHashSet<i64>,
+    cached_bytes: usize,
 }
 
 impl HbmRadiationWorld {
@@ -257,15 +269,47 @@ impl HbmRadiationWorld {
             sections: FxHashMap::with_capacity_and_hasher(256, Default::default()),
             active_sections: FxHashSet::with_capacity_and_hasher(64, Default::default()),
             loaded_chunks: FxHashSet::with_capacity_and_hasher(128, Default::default()),
+            dirty_sections: FxHashSet::with_capacity_and_hasher(64, Default::default()),
+            cached_bytes: WORLD_BASE_BYTES,
         }
     }
 
+    #[inline]
     pub fn memory_bytes(&self) -> usize {
-        let mut total = 4096 + self.sections.len() * 64 + self.active_sections.len() * 16;
+        self.cached_bytes
+    }
+
+    #[cfg(test)]
+    fn recompute_bytes_exact(&self) -> usize {
+        let mut total = WORLD_BASE_BYTES;
         for s in self.sections.values() {
-            total += s.memory_bytes();
+            total += SECTION_MAP_OVERHEAD + s.memory_bytes();
         }
         total
+    }
+
+    fn ensure_section(&mut self, cx: i32, sy: i32, cz: i32) -> &mut SectionRad {
+        let key = section_key(cx, sy, cz);
+        if !self.sections.contains_key(&key) {
+            let sec = SectionRad::new_initial(cx, sy, cz);
+            self.cached_bytes = self
+                .cached_bytes
+                .saturating_add(SECTION_MAP_OVERHEAD + sec.memory_bytes());
+            self.sections.insert(key, sec);
+            self.dirty_sections.insert(key);
+        }
+        self.sections.get_mut(&key).unwrap()
+    }
+
+    fn remove_section_by_key(&mut self, key: i64) {
+        if let Some(old) = self.sections.remove(&key) {
+            self.cached_bytes = self
+                .cached_bytes
+                .saturating_sub(SECTION_MAP_OVERHEAD + old.memory_bytes())
+                .max(WORLD_BASE_BYTES);
+        }
+        self.active_sections.remove(&key);
+        self.dirty_sections.remove(&key);
     }
 
     pub fn load_chunk(&mut self, cx: i32, cz: i32) {
@@ -281,8 +325,7 @@ impl HbmRadiationWorld {
             .map(|(&k, _)| k)
             .collect();
         for k in keys {
-            self.sections.remove(&k);
-            self.active_sections.remove(&k);
+            self.remove_section_by_key(k);
         }
     }
 
@@ -302,6 +345,9 @@ impl HbmRadiationWorld {
     }
 
     pub fn set_rad(&mut self, bx: i32, by: i32, bz: i32, value: f64, max_rad: f64, epsilon: f64) {
+        if !max_rad.is_finite() || max_rad <= 0.0 || !epsilon.is_finite() {
+            return;
+        }
         let clamped = if value.is_finite() {
             value.clamp(0.0, max_rad)
         } else {
@@ -312,16 +358,15 @@ impl HbmRadiationWorld {
         if clamped <= epsilon && !self.sections.contains_key(&key) {
             return;
         }
-        let sec = self
-            .sections
-            .entry(key)
-            .or_insert_with(|| SectionRad::new_uniform(cx, sy, cz));
-        let pid = sec.pocket_at((bx & 15) as usize, (by & 15) as usize, (bz & 15) as usize);
-        if pid == NO_POCKET || (pid as usize) >= sec.pocket_count as usize {
-            return;
-        }
-        sec.densities[pid as usize] = clamped;
-        let m = sec.recompute_max();
+        let m = {
+            let sec = self.ensure_section(cx, sy, cz);
+            let pid = sec.pocket_at((bx & 15) as usize, (by & 15) as usize, (bz & 15) as usize);
+            if pid == NO_POCKET || (pid as usize) >= sec.pocket_count as usize {
+                return;
+            }
+            sec.densities[pid as usize] = clamped;
+            sec.recompute_max()
+        };
         if m > epsilon {
             self.active_sections.insert(key);
         } else {
@@ -340,7 +385,7 @@ impl HbmRadiationWorld {
         max_rad: f64,
         epsilon: f64,
     ) {
-        if !delta.is_finite() || delta <= 0.0 {
+        if !delta.is_finite() || delta <= 0.0 || !max_rad.is_finite() || max_rad <= 0.0 {
             return;
         }
         let cur = self.get_rad(bx, by, bz);
@@ -355,7 +400,15 @@ impl HbmRadiationWorld {
         }
     }
 
-    pub fn decrement_rad(&mut self, bx: i32, by: i32, bz: i32, delta: f64, max_rad: f64, epsilon: f64) {
+    pub fn decrement_rad(
+        &mut self,
+        bx: i32,
+        by: i32,
+        bz: i32,
+        delta: f64,
+        max_rad: f64,
+        epsilon: f64,
+    ) {
         if !delta.is_finite() || delta <= 0.0 {
             return;
         }
@@ -367,27 +420,64 @@ impl HbmRadiationWorld {
         self.set_rad(bx, by, bz, next, max_rad, epsilon);
     }
 
-    pub fn mark_rebuild(&mut self, cx: i32, sy: i32, cz: i32) {
-        let key = section_key(cx, sy, cz);
-        if let Some(sec) = self.sections.get_mut(&key) {
+    pub fn mark_all_dirty(&mut self) -> i32 {
+        let mut count = 0i32;
+        for (&k, sec) in self.sections.iter_mut() {
             sec.dirty_geometry = true;
+            self.dirty_sections.insert(k);
+            count += 1;
         }
+        count
     }
 
-    pub fn mark_all_rebuild(&mut self) {
-        for sec in self.sections.values_mut() {
-            sec.dirty_geometry = true;
+    pub fn drain_dirty_sections(&mut self, out: &mut [u8], max_count: usize) -> Result<i32, i32> {
+        let needed = max_count.checked_mul(12).ok_or(ERR_OUTPUT_CAPACITY)?;
+        if out.len() < needed {
+            return Err(ERR_OUTPUT_CAPACITY);
         }
+        if max_count == 0 || self.dirty_sections.is_empty() {
+            return Ok(0);
+        }
+        let mut drained_keys = Vec::with_capacity(max_count.min(self.dirty_sections.len()));
+        for &k in self.dirty_sections.iter().take(max_count) {
+            drained_keys.push(k);
+        }
+        let mut written = 0usize;
+        for k in drained_keys {
+            self.dirty_sections.remove(&k);
+            if let Some(sec) = self.sections.get(&k) {
+                let off = written * 12;
+                write_i32_le(out, off, sec.cx);
+                write_i32_le(out, off + 4, sec.sy);
+                write_i32_le(out, off + 8, sec.cz);
+                written += 1;
+            }
+        }
+        Ok(written as i32)
     }
 
-    pub fn rebuild_section(&mut self, cx: i32, sy: i32, cz: i32, wall_bytes: &[u8]) -> Result<(), i32> {
+    pub fn rebuild_section(
+        &mut self,
+        cx: i32,
+        sy: i32,
+        cz: i32,
+        wall_bytes: &[u8],
+    ) -> Result<(), i32> {
         let key = section_key(cx, sy, cz);
-        let sec = self
-            .sections
-            .entry(key)
-            .or_insert_with(|| SectionRad::new_uniform(cx, sy, cz));
-        sec.rebuild_from_wall_bitset(wall_bytes)?;
-        if sec.max_density > 1e-5 {
+        let (old_bytes, new_bytes, max_d) = {
+            let sec = self.ensure_section(cx, sy, cz);
+            let ob = sec.memory_bytes();
+            sec.rebuild_from_wall_bitset(wall_bytes)?;
+            (ob, sec.memory_bytes(), sec.max_density)
+        };
+        if new_bytes != old_bytes {
+            self.cached_bytes = self
+                .cached_bytes
+                .saturating_sub(old_bytes)
+                .saturating_add(new_bytes);
+        }
+        self.dirty_sections.remove(&key);
+        if max_d > 1e-5 {
             self.active_sections.insert(key);
         } else {
             self.active_sections.remove(&key);
@@ -398,6 +488,8 @@ impl HbmRadiationWorld {
     pub fn clear(&mut self) {
         self.sections.clear();
         self.active_sections.clear();
+        self.dirty_sections.clear();
+        self.cached_bytes = WORLD_BASE_BYTES;
     }
 
     pub fn step_tick(
@@ -409,8 +501,16 @@ impl HbmRadiationWorld {
         min_sy: i32,
         max_sy: i32,
     ) -> usize {
-        if self.active_sections.is_empty() {
-            return 0;
+        if self.active_sections.is_empty()
+            || !retention_dt.is_finite()
+            || !diffusion_dt.is_finite()
+            || !epsilon.is_finite()
+            || !max_rad.is_finite()
+            || retention_dt < 0.0
+            || diffusion_dt < 0.0
+            || max_rad <= 0.0
+        {
+            return self.active_sections.len();
         }
 
         let active_snapshot: Vec<i64> = self.active_sections.iter().copied().collect();
@@ -430,7 +530,9 @@ impl HbmRadiationWorld {
                     if nsy < min_sy || nsy > max_sy {
                         continue;
                     }
-                    if !self.loaded_chunks.is_empty() && !self.loaded_chunks.contains(&chunk_key(nx, nz)) {
+                    if !self.loaded_chunks.is_empty()
+                        && !self.loaded_chunks.contains(&chunk_key(nx, nz))
+                    {
                         continue;
                     }
                     let nk = section_key(nx, nsy, nz);
@@ -441,12 +543,11 @@ impl HbmRadiationWorld {
             }
         }
         for (nx, nsy, nz) in neighbor_creates {
-            self.sections
-                .entry(section_key(nx, nsy, nz))
-                .or_insert_with(|| SectionRad::new_uniform(nx, nsy, nz));
+            let _ = self.ensure_section(nx, nsy, nz);
         }
 
-        let mut work_set: FxHashSet<i64> = FxHashSet::with_capacity_and_hasher(active_snapshot.len() * 4, Default::default());
+        let mut work_set: FxHashSet<i64> =
+            FxHashSet::with_capacity_and_hasher(active_snapshot.len() * 4, Default::default());
         for &key in &active_snapshot {
             work_set.insert(key);
             if let Some(sec) = self.sections.get(&key) {
@@ -483,6 +584,8 @@ impl HbmRadiationWorld {
         self.apply_pair_sweep(&pairs_y_odd, 1, diffusion_dt, epsilon, max_rad);
 
         self.active_sections.clear();
+        let mut prune_keys = Vec::new();
+        let should_prune = self.sections.len() > PRUNE_SECTION_THRESHOLD;
         for &k in &work_keys {
             if let Some(sec) = self.sections.get_mut(&k) {
                 let mut m = 0.0f64;
@@ -497,8 +600,13 @@ impl HbmRadiationWorld {
                 sec.max_density = m;
                 if m > epsilon {
                     self.active_sections.insert(k);
+                } else if should_prune && sec.uniform_open && !sec.dirty_geometry {
+                    prune_keys.push(k);
                 }
             }
+        }
+        for k in prune_keys {
+            self.remove_section_by_key(k);
         }
 
         self.active_sections.len()
@@ -555,7 +663,8 @@ impl HbmRadiationWorld {
             if a.uniform_open && b.uniform_open {
                 let da = a.densities[0];
                 let db = b.densities[0];
-                let (na, nb) = exchange_pair_densities(da, db, 4096.0, 4096.0, 256.0, diffusion_dt, max_rad);
+                let (na, nb) =
+                    exchange_pair_densities(da, db, 4096.0, 4096.0, 256.0, diffusion_dt, max_rad);
                 updates.push((0, 0, na - da, nb - db));
                 return Some((ka, kb, updates));
             }
@@ -584,7 +693,8 @@ impl HbmRadiationWorld {
                 }
                 let va = a.volumes[pa as usize] as f64;
                 let vb = b.volumes[pb as usize] as f64;
-                let (na, nb) = exchange_pair_densities(da, db, va, vb, area as f64, diffusion_dt, max_rad);
+                let (na, nb) =
+                    exchange_pair_densities(da, db, va, vb, area as f64, diffusion_dt, max_rad);
                 updates.push((pa, pb, na - da, nb - db));
             }
             if updates.is_empty() {
@@ -594,7 +704,7 @@ impl HbmRadiationWorld {
             }
         };
 
-        let results: Vec<_> = if pairs.len() > 64 {
+        let results: Vec<_> = if pairs.len() > 64 && pool::configured_threads() > 1 {
             pool::run_burst(|| pairs.par_iter().copied().filter_map(compute_pair).collect())
         } else {
             pairs.iter().copied().filter_map(compute_pair).collect()
@@ -603,11 +713,13 @@ impl HbmRadiationWorld {
         for (ka, kb, updates) in results {
             for (pa, pb, delta_a, delta_b) in updates {
                 if let Some(a) = self.sections.get_mut(&ka) {
-                    a.densities[pa as usize] = (a.densities[pa as usize] + delta_a).clamp(0.0, max_rad);
+                    a.densities[pa as usize] =
+                        (a.densities[pa as usize] + delta_a).clamp(0.0, max_rad);
                     a.recompute_max();
                 }
                 if let Some(b) = self.sections.get_mut(&kb) {
-                    b.densities[pb as usize] = (b.densities[pb as usize] + delta_b).clamp(0.0, max_rad);
+                    b.densities[pb as usize] =
+                        (b.densities[pb as usize] + delta_b).clamp(0.0, max_rad);
                     b.recompute_max();
                 }
             }
@@ -663,6 +775,62 @@ impl HbmRadiationWorld {
         }
         Ok(written as i32)
     }
+
+    // Export every non-zero pocket with its guaranteed non-wall representative block coordinate.
+    pub fn export_pockets(
+        &self,
+        filter_chunk: bool,
+        filter_cx: i32,
+        filter_cz: i32,
+        out: &mut [u8],
+    ) -> Result<i32, i32> {
+        let mut total_pockets = 0usize;
+        for &k in &self.active_sections {
+            if let Some(sec) = self.sections.get(&k) {
+                if filter_chunk && (sec.cx != filter_cx || sec.cz != filter_cz) {
+                    continue;
+                }
+                for p in 0..(sec.pocket_count as usize) {
+                    if sec.densities[p] > 0.0 && sec.volumes[p] > 0 {
+                        total_pockets += 1;
+                    }
+                }
+            }
+        }
+        let needed = total_pockets.checked_mul(24).ok_or(ERR_OUTPUT_CAPACITY)?;
+        if out.len() < needed {
+            return Err(ERR_OUTPUT_CAPACITY);
+        }
+        let mut written = 0usize;
+        for &k in &self.active_sections {
+            if let Some(sec) = self.sections.get(&k) {
+                if filter_chunk && (sec.cx != filter_cx || sec.cz != filter_cz) {
+                    continue;
+                }
+                let base_x = sec.cx << 4;
+                let base_y = sec.sy << 4;
+                let base_z = sec.cz << 4;
+                for p in 0..(sec.pocket_count as usize) {
+                    let d = sec.densities[p];
+                    let vol = sec.volumes[p];
+                    if d > 0.0 && vol > 0 {
+                        let rv = sec.rep_voxel[p] as usize;
+                        let lx = (rv & 15) as i32;
+                        let lz = ((rv >> 4) & 15) as i32;
+                        let ly = (rv >> 8) as i32;
+                        let off = written * 24;
+                        write_i32_le(out, off, base_x + lx);
+                        write_i32_le(out, off + 4, base_y + ly);
+                        write_i32_le(out, off + 8, base_z + lz);
+                        write_i32_le(out, off + 12, vol as i32);
+                        write_f64_le(out, off + 16, d);
+                        written += 1;
+                    }
+                }
+            }
+        }
+        Ok(written as i32)
+    }
 }
 
 impl Default for HbmRadiationWorld {
@@ -694,7 +862,7 @@ pub fn exchange_pair_densities(
 }
 
 pub fn create_world() -> u64 {
-    arena::insert(HbmRadiationWorld::new(), 4096)
+    arena::insert(HbmRadiationWorld::new(), WORLD_BASE_BYTES)
 }
 
 pub fn with_world<R, F>(handle: u64, f: F) -> Result<R, i32>
@@ -709,9 +877,17 @@ where
     .ok_or(ERR_INVALID_HANDLE)
 }
 
+pub fn with_world_ref<R, F>(handle: u64, f: F) -> Result<R, i32>
+where
+    F: FnOnce(&HbmRadiationWorld) -> R,
+{
+    arena::with_ref::<HbmRadiationWorld, _, _>(handle, f).ok_or(ERR_INVALID_HANDLE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffi::{read_f64_le, read_i32_le};
 
     #[test]
     fn clean_world_is_zero_cost_and_wall_blocks_diffusion() {
@@ -728,13 +904,103 @@ mod tests {
         world.load_chunk(0, 0);
         world.rebuild_section(0, 4, 0, &walls).unwrap();
         world.set_rad(2, 66, 2, 100.0, 200_000.0, 1e-5);
+        world.set_rad(12, 66, 2, 50.0, 200_000.0, 1e-5);
         assert!((world.get_rad(2, 66, 2) - 100.0).abs() < 1e-9);
-        assert_eq!(world.get_rad(12, 66, 2), 0.0, "Sealed wall must isolate right pocket");
+        assert!((world.get_rad(12, 66, 2) - 50.0).abs() < 1e-9);
 
+        // Export pockets must emit BOTH non-wall representative coords (NOT wall x=8!)
+        let mut out = vec![0u8; 16 * 24];
+        let count = world.export_pockets(true, 0, 0, &mut out).unwrap();
+        assert_eq!(count, 2);
+        let mut got = Vec::new();
+        for i in 0..2 {
+            let bx = read_i32_le(&out, i * 24);
+            let d = read_f64_le(&out, i * 24 + 16);
+            assert_ne!(
+                bx & 15,
+                8,
+                "Representative coord must never land on wall x=8"
+            );
+            got.push((bx & 15 < 8, d));
+        }
+        assert!(got
+            .iter()
+            .any(|&(left, d)| left && (d - 100.0).abs() < 1e-9));
+        assert!(got
+            .iter()
+            .any(|&(left, d)| !left && (d - 50.0).abs() < 1e-9));
+
+        world.set_rad(12, 66, 2, 0.0, 200_000.0, 1e-5);
         world.load_chunk(-1, 0);
         let active = world.step_tick(0.9997, 0.5, 1e-5, 200_000.0, -4, 19);
         assert!(active >= 2);
-        assert!(world.get_rad(-1, 66, 2) > 0.0, "Open neighbor chunk must receive diffused rad");
-        assert_eq!(world.get_rad(12, 66, 2), 0.0, "Isolated pocket across solid wall stays 0");
+        assert!(world.get_rad(-1, 66, 2) > 0.0);
+        assert_eq!(world.get_rad(12, 66, 2), 0.0);
+    }
+
+    #[test]
+    fn cached_bytes_exact_across_1000_ops_and_mass_conservation() {
+        let mut world = HbmRadiationWorld::new();
+        let mut wall = [0u8; 512];
+        wall[0] = 0xFF;
+
+        for i in 0..1000i32 {
+            let cx = i % 25;
+            let cz = (i / 25) % 25;
+            let sy = (i % 6) - 2;
+            world.load_chunk(cx, cz);
+            world.set_rad(
+                (cx << 4) + 3,
+                (sy << 4) + 3,
+                (cz << 4) + 3,
+                250.0,
+                200_000.0,
+                1e-5,
+            );
+            if i % 3 == 0 {
+                world.rebuild_section(cx, sy, cz, &wall).unwrap();
+            }
+            if i % 7 == 0 {
+                world.unload_chunk(cx, cz);
+            }
+            assert_eq!(
+                world.memory_bytes(),
+                world.recompute_bytes_exact(),
+                "O(1) cached_bytes drifted at op {i}"
+            );
+        }
+
+        // Verify mass conservation across isolated 2-chunk uniform pair exchange
+        world.clear();
+        assert_eq!(world.memory_bytes(), world.recompute_bytes_exact());
+        let mut isolated = HbmRadiationWorld::new();
+        isolated.load_chunk(0, 0);
+        isolated.load_chunk(1, 0);
+        let empty = [0u8; 512];
+        isolated.rebuild_section(0, 4, 0, &empty).unwrap();
+        isolated.rebuild_section(1, 4, 0, &empty).unwrap();
+        isolated.set_rad(4, 68, 4, 1000.0, 200_000.0, 1e-5);
+        isolated.step_tick(1.0, 0.5, 1e-5, 200_000.0, 4, 4);
+        let total = isolated.get_rad(4, 68, 4) + isolated.get_rad(20, 68, 4);
+        assert!(
+            (total - 1000.0).abs() < 1e-6,
+            "Mass must be conserved: {total}"
+        );
+    }
+
+    #[test]
+    fn newly_created_section_is_queued_dirty_until_rebuilt() {
+        let mut world = HbmRadiationWorld::new();
+        world.set_rad(5, 65, 5, 42.0, 200_000.0, 1e-5);
+        let mut dirty_out = vec![0u8; 4 * 12];
+        let n = world.drain_dirty_sections(&mut dirty_out, 4).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(read_i32_le(&dirty_out, 0), 0);
+        assert_eq!(read_i32_le(&dirty_out, 4), 4);
+        assert_eq!(read_i32_le(&dirty_out, 8), 0);
+        assert_eq!(world.drain_dirty_sections(&mut dirty_out, 4).unwrap(), 0);
+
+        assert_eq!(world.mark_all_dirty(), 1);
+        assert_eq!(world.drain_dirty_sections(&mut dirty_out, 4).unwrap(), 1);
     }
 }

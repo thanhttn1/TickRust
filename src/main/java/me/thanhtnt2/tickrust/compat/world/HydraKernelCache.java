@@ -38,9 +38,11 @@ public final class HydraKernelCache {
     private static volatile byte[] hydraulicStateLut = new byte[4096];
     private static final ConcurrentHashMap<Block, Boolean> INTEROP_BLOCK_CACHE = new ConcurrentHashMap<>(64);
 
+    private record LastChunkSlot(WeakReference<ServerLevel> levelRef, LongOpenHashSet set) {
+    }
+
     private static final Map<ServerLevel, LongOpenHashSet> LEVEL_CHUNKS = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastLevelRef;
-    private static LongOpenHashSet lastChunkSet;
+    private static volatile LastChunkSlot lastSlot;
     private static volatile boolean indexTrusted = true;
 
     static {
@@ -74,8 +76,7 @@ public final class HydraKernelCache {
     public static void clearAll() {
         synchronized (LEVEL_CHUNKS) {
             LEVEL_CHUNKS.clear();
-            lastLevelRef = null;
-            lastChunkSet = null;
+            lastSlot = null;
         }
         synchronized (LUT_LOCK) {
             hydraulicStateLut = new byte[4096];
@@ -90,10 +91,9 @@ public final class HydraKernelCache {
         }
         synchronized (LEVEL_CHUNKS) {
             LEVEL_CHUNKS.remove(level);
-            WeakReference<ServerLevel> ref = lastLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastLevelRef = null;
-                lastChunkSet = null;
+            LastChunkSlot slot = lastSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastSlot = null;
             }
         }
     }
@@ -273,27 +273,23 @@ public final class HydraKernelCache {
     }
 
     private static LongOpenHashSet getSetIfPresent(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            return lastChunkSet;
+        LastChunkSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.set();
         }
         synchronized (LEVEL_CHUNKS) {
             LongOpenHashSet set = LEVEL_CHUNKS.get(level);
             if (set != null) {
-                lastLevelRef = new WeakReference<>(level);
-                lastChunkSet = set;
+                lastSlot = new LastChunkSlot(new WeakReference<>(level), set);
             }
             return set;
         }
     }
 
     private static LongOpenHashSet getOrCreateSet(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            LongOpenHashSet s = lastChunkSet;
-            if (s != null) {
-                return s;
-            }
+        LastChunkSlot slot = lastSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.set();
         }
         synchronized (LEVEL_CHUNKS) {
             LongOpenHashSet set = LEVEL_CHUNKS.get(level);
@@ -301,8 +297,7 @@ public final class HydraKernelCache {
                 set = new LongOpenHashSet(64);
                 LEVEL_CHUNKS.put(level, set);
             }
-            lastLevelRef = new WeakReference<>(level);
-            lastChunkSet = set;
+            lastSlot = new LastChunkSlot(new WeakReference<>(level), set);
             return set;
         }
     }

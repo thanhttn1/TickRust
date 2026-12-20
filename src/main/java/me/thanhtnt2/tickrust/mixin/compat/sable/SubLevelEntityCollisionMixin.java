@@ -5,6 +5,7 @@ import dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision;
 import me.thanhtnt2.tickrust.compat.sable.SableIdleCaches;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,13 +30,14 @@ public abstract class SubLevelEntityCollisionMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || entity == null) {
             return;
         }
-        if (entity.isSpectator()
-                || entity.noPhysics
-                || entity.isRemoved()
-                || SableIdleCaches.hasNoSubLevelsAndNotTracking(entity)) {
-            // fresh CollisionInfo required: Sable EntityMixin mutates returned instance fields
+        boolean canFastSkip = entity.isRemoved()
+                || SableIdleCaches.hasNoSubLevelsAndNotTracking(entity)
+                || ((entity.isSpectator() || entity.noPhysics) && SableIdleCaches.isNotTrackingSubLevel(entity));
+        if (canFastSkip) {
             SubLevelEntityCollision.CollisionInfo info = new SubLevelEntityCollision.CollisionInfo();
-            info.motion = motion;
+            info.motion = (entity instanceof ServerPlayer || worldMotion == null || motion == null)
+                    ? motion
+                    : motion.add(worldMotion);
             cir.setReturnValue(info);
         }
     }

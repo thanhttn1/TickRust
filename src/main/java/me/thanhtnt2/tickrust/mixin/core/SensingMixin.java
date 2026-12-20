@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(Sensing.class)
+@Mixin(value = Sensing.class, priority = 1100)
 public abstract class SensingMixin {
     @Shadow
     @Final
@@ -32,7 +32,7 @@ public abstract class SensingMixin {
     @Unique
     private boolean tickrust$skipStore;
 
-    @Inject(method = "hasLineOfSight", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "hasLineOfSight", at = @At("HEAD"), cancellable = true, require = 1)
     private void tickrust$lookupSymmetricLos(Entity target, CallbackInfoReturnable<Boolean> cir) {
         this.tickrust$skipStore = false;
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_SYMMETRIC_LOS)) {
@@ -51,18 +51,18 @@ public abstract class SensingMixin {
             return;
         }
         byte cached = CoreSymmetricLosCache.lookup(this.mob, target);
-        if (cached == 1) {
+        if (cached == CoreSymmetricLosCache.VISIBLE) {
             this.seen.add(tid);
             this.tickrust$skipStore = true;
             cir.setReturnValue(true);
-        } else if (cached == 2) {
+        } else if (cached == CoreSymmetricLosCache.BLOCKED) {
             this.unseen.add(tid);
             this.tickrust$skipStore = true;
             cir.setReturnValue(false);
         }
     }
 
-    @Inject(method = "hasLineOfSight", at = @At("RETURN"))
+    @Inject(method = "hasLineOfSight", at = @At("RETURN"), require = 1)
     private void tickrust$storeSymmetricLos(Entity target, CallbackInfoReturnable<Boolean> cir) {
         if (this.tickrust$skipStore) {
             this.tickrust$skipStore = false;

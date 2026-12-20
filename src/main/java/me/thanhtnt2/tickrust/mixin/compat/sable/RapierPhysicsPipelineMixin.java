@@ -6,6 +6,7 @@ import dev.ryanhcode.sable.api.physics.object.rope.RopeHandle;
 import dev.ryanhcode.sable.api.physics.object.rope.RopePhysicsObject;
 import dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsScene;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ReferenceList;
 import me.thanhtnt2.tickrust.compat.sable.SableIdleCaches;
@@ -35,6 +36,10 @@ public abstract class RapierPhysicsPipelineMixin {
     @Shadow
     @Final
     private ReferenceList<?> queuedWakeUps;
+
+    @Shadow
+    @Final
+    private Long2LongOpenHashMap recentCollisions;
 
     @Shadow
     private RapierPhysicsScene scene;
@@ -86,6 +91,20 @@ public abstract class RapierPhysicsPipelineMixin {
         if (this.activeSubLevels.isEmpty()
                 && this.activeContraptions.isEmpty()
                 && this.queuedWakeUps.isEmpty()
+                && SableIdleCaches.activeDynamicHandles(this.getSceneHandle()) == 0) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "postPhysicsTicks()V", at = @At("HEAD"), cancellable = true)
+    private void tickrust$skipIdlePostPhysicsTicks(CallbackInfo ci) {
+        if (!RuntimeFlags.isEnabled(TickRustModuleId.COMPAT_SABLE) || this.scene == null) {
+            return;
+        }
+        if (this.activeSubLevels.isEmpty()
+                && this.activeContraptions.isEmpty()
+                && this.queuedWakeUps.isEmpty()
+                && (this.recentCollisions == null || this.recentCollisions.isEmpty())
                 && SableIdleCaches.activeDynamicHandles(this.getSceneHandle()) == 0) {
             ci.cancel();
         }

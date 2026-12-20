@@ -29,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 import java.util.Map;
 
-@Mixin(Explosion.class)
+@Mixin(value = Explosion.class, priority = 1100)
 public abstract class ExplosionDdaMixin {
     @Shadow
     @Final
@@ -71,7 +71,7 @@ public abstract class ExplosionDdaMixin {
     @Final
     private Map<Player, Vec3> hitPlayers;
 
-    @Inject(method = "explode", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "explode", at = @At("HEAD"), cancellable = true, require = 1)
     private void tickrust$fastRustExplode(CallbackInfo ci) {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.CORE_EXPLOSION_DDA)) {
             return;
@@ -125,7 +125,7 @@ public abstract class ExplosionDdaMixin {
                     dx *= knockback;
                     dy *= knockback;
                     dz *= knockback;
-                    Vec3 impulse = new Vec3(dx, dy, dz);
+                    Vec3 impulse = EventHooks.getExplosionKnockback(this.level, self, entity, new Vec3(dx, dy, dz));
                     entity.setDeltaMovement(entity.getDeltaMovement().add(impulse));
                     if (entity instanceof Player player && !player.isSpectator()
                             && (!player.isCreative() || !player.getAbilities().flying)) {

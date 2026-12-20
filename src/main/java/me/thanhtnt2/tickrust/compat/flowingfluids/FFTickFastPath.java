@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.Pair;
 import it.unimi.dsi.fastutil.shorts.Short2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.shorts.Short2IntOpenHashMap;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
+import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
 import me.thanhtnt2.tickrust.nativebridge.NativeBridgeLoader;
@@ -47,6 +48,11 @@ public final class FFTickFastPath {
     private static final MethodHandle NRT_IS_BLOCKED = resolveNoRandomTicks();
     private static final MethodHandle SPREAD_TO = resolveSpreadTo();
     private static final ThreadLocal<PureJavaScratch> SCRATCH = ThreadLocal.withInitial(PureJavaScratch::new);
+
+    static {
+        TickRust.registerUnloadHook(SCRATCH::remove);
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_FLOWING_FLUIDS, SCRATCH::remove);
+    }
 
     private FFTickFastPath() {
     }
@@ -854,7 +860,7 @@ public final class FFTickFastPath {
             return false;
         }
         try {
-            return (boolean) NRT_IS_BLOCKED.invokeExact(fluid.getFlowing());
+            return !((boolean) NRT_IS_BLOCKED.invokeExact((Fluid) fluid.getFlowing()));
         } catch (Throwable ignored) {
             return false;
         }

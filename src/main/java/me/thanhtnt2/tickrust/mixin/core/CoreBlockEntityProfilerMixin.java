@@ -19,14 +19,14 @@ public abstract class CoreBlockEntityProfilerMixin {
     @Unique
     private long tickrust$profStartNs;
 
-    @Inject(method = "tick()V", at = @At("HEAD"))
+    @Inject(method = "tick()V", at = @At("HEAD"), require = 1)
     private void tickrust$onBeTickProfileStart(CallbackInfo ci) {
         if (CoreBlockEntityClusterEngine.isProfilerActive()) {
             this.tickrust$profStartNs = System.nanoTime();
         }
     }
 
-    @Inject(method = "tick()V", at = @At("RETURN"))
+    @Inject(method = "tick()V", at = @At("RETURN"), require = 1)
     private void tickrust$onBeTickProfileEnd(CallbackInfo ci) {
         long start = this.tickrust$profStartNs;
         if (start != 0L) {

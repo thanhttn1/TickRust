@@ -9,19 +9,35 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ambient.AmbientCreature;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.ElderGuardian;
 import net.minecraft.world.entity.monster.warden.Warden;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.entity.vehicle.MinecartTNT;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
+import net.minecraft.world.entity.vehicle.Boat;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.entity.ConduitBlockEntity;
+import net.minecraft.world.level.block.entity.CrafterBlockEntity;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.level.block.entity.SculkSensorBlockEntity;
+import net.minecraft.world.level.block.entity.SculkShriekerBlockEntity;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.neoforged.neoforge.entity.PartEntity;
 
 import java.util.List;
@@ -52,7 +68,13 @@ public final class GovernorSafetyAllowlist {
             "net.nuclearteam.createnuclear.content.multiblock.",
             "appeng.blockentity.crafting.",
             "appeng.blockentity.spatial.",
-            "com.project.explosive."
+            "com.project.explosive.",
+            "com.gregtechceu.gtceu.api.machine.steam.",
+            "me.desht.pneumaticcraft.common.block.entity.",
+            "igentuman.nc.block.fission.",
+            "igentuman.nc.block.fusion.",
+            "igentuman.nc.block.turbine.",
+            "com.enderio.enderio.content.conduits."
     };
 
     private static final Set<String> TIER0_BE_EXACT_CLASSES = Set.of(
@@ -104,7 +126,13 @@ public final class GovernorSafetyAllowlist {
     private static final String[] TIER0_KEYWORDS = new String[]{
             "reactor", "rbmk", "zirnox", "watz", "fission", "fusion",
             "turbine", "boiler", "nuke", "bomb", "meltdown",
-            "oxygen_distributor", "controller", "explosive"
+            "oxygen_distributor", "controller", "explosive",
+            "pump", "coolant", "pipe", "tube", "cable", "conductor",
+            "waste", "pylon", "ams", "condenser", "cooling", "heatexchanger",
+            "radar", "turret", "launchpad", "fluid_tank", "blaze_burner",
+            "kinetic", "cable_bus", "energy_acceptor", "quantum",
+            "oxygen", "cryo", "gravity_normalizer", "chunkloader",
+            "largeboilermachine", "nuclear_bomb", "nuclear_explosion", "conduit"
     };
 
     private static final String[] NTMSPACE_SAFETY_KEYWORDS = new String[]{
@@ -112,7 +140,10 @@ public final class GovernorSafetyAllowlist {
     };
 
     private static final String[] TIER0_ENTITY_KEYWORDS = new String[]{
-            "boss", "dragon", "wither", "warden", "nuke", "bomb", "tnt", "missile", "rocket", "explosive"
+            "boss", "dragon", "wither", "warden", "nuke", "bomb", "tnt", "missile", "rocket", "explosive",
+            "contraption", "carriage_contraption", "lander",
+            "wroughtnaut", "frostmaw", "sieger", "pumpkinhead", "naga", "umvuthi",
+            "nuclear_bomb", "nuclear_explosion", "luxtructosaurus", "tremorzilla", "hullbreaker", "forsaken", "magnetron"
     };
 
     private static final ConcurrentHashMap<BlockEntityType<?>, Byte> BE_TYPE_CACHE = new ConcurrentHashMap<>(128);
@@ -130,6 +161,15 @@ public final class GovernorSafetyAllowlist {
 
     public static byte classifyBlockEntity(ServerLevel level, BlockEntity be) {
         if (be == null || be.isRemoved()) {
+            return TIER_0_PROTECTED;
+        }
+        if (be instanceof PistonMovingBlockEntity
+                || be instanceof BeaconBlockEntity
+                || be instanceof ConduitBlockEntity
+                || be instanceof HopperBlockEntity
+                || be instanceof CrafterBlockEntity
+                || be instanceof SculkSensorBlockEntity
+                || be instanceof SculkShriekerBlockEntity) {
             return TIER_0_PROTECTED;
         }
         syncCacheVersion();
@@ -166,9 +206,6 @@ public final class GovernorSafetyAllowlist {
                 if (dSq <= closeSq) {
                     return TIER_0_PROTECTED;
                 }
-                if (sp.containerMenu != sp.inventoryMenu && dSq <= 4096.0) {
-                    return TIER_0_PROTECTED;
-                }
                 if (dSq < minSq) {
                     minSq = dSq;
                 }
@@ -189,11 +226,20 @@ public final class GovernorSafetyAllowlist {
         if (entity instanceof Player
                 || entity instanceof Projectile
                 || entity instanceof PrimedTnt
-                || entity instanceof MinecartTNT
+                || entity instanceof AbstractMinecart
+                || entity instanceof Boat
+                || entity instanceof FallingBlockEntity
+                || entity instanceof LightningBolt
+                || entity instanceof EndCrystal
+                || entity instanceof ElderGuardian
                 || entity instanceof EnderDragon
                 || entity instanceof WitherBoss
                 || entity instanceof Warden
-                || entity instanceof PartEntity<?>) {
+                || entity instanceof AbstractVillager
+                || entity instanceof IronGolem
+                || entity instanceof PartEntity<?>
+                || (entity instanceof TamableAnimal tamable && tamable.isTame())
+                || (entity instanceof AbstractHorse horse && horse.isTamed())) {
             return TIER_0_PROTECTED;
         }
         if (entity.hasCustomName() || entity.isVehicle()) {

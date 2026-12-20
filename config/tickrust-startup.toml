@@ -8,24 +8,32 @@ master_enabled = true
 log_level = "NORMAL"
 
 [core]
-# Core: Persistent Voxel Grid & Rust A* Pathfinding
+# Core: BitVoxel Grid & FlatBiDir Rust A* Pathfinding
 core_astar_pathfinding = true
-# Core: Rust Intrusive Spatial Hash Push
+# Core: Section-Scoped Pure-Java Spatial Entity Push
 core_entity_spatial_push = true
-# Core: Rust Batch Item & XP Spatial Merge
+# Core: Section-Scoped Batch Item & XP Spatial Merge
 core_item_xp_merge = true
-# Core: Voxel 3D-DDA Line-of-Sight & Symmetric Cache
+# Core: BitVoxel 3D-DDA Line-of-Sight & Symmetric Cache
 core_symmetric_los = true
-# Core: Tracker Hash & ServerEntity Coalescing
+# Core: ServerEntity Far-Slow Update Coalescing
 core_tracker_diff = true
-# Core: Chunk-Clustered BE Ordering & Telemetry
+# Core: Chunk-Clustered BE Ordering & Pure-Java HDR Profiler
 core_chunk_cluster_be = true
-# Core: Rust 3D-DDA Explosion Raymarcher
+# Core: AVX2 1352-Ray Explosion DDA
 core_explosion_dda = true
 # Core: Zero-Alloc Neighbor Update Coalescer
 core_neighbor_coalescer = true
-# Core: PotentialCalculator SIMD Evaluator
+# Core: Persistent SoA AVX2 PotentialCalculator
 core_potential_simd = true
+# Core: Async .poi Column Prefetch (Non-Blocking Chunk Load)
+core_async_poi_prefetch = true
+# Core: AVX2 Bitmask NaturalSpawner Fast-Skip
+core_bitmask_spawner = true
+# Core: Inline Bitmask Block Collision & RandomTick Skip
+core_inline_block_collision = true
+# Core: Server Level.getProfiler() Inactive Fast-Path
+core_profiler_fastpath = true
 # Core: Adaptive MSPT Governor (Opt-In, Default OFF)
 core_adaptive_mspt_governor = false
 
@@ -40,13 +48,13 @@ hbm_explosion_vnt_rust = true
 hbm_idle_sync_and_pack = true
 # HBM: EntityEffectHandler, HazardSystem & Pollution
 hbm_entity_and_hazard = true
-# HBM: Power/Fluid/Pneumatic Cache & Rust u128 Solver
+# HBM: Power/Fluid/Pneumatic Cache & Weighted Share
 hbm_networks_rust = true
-# HBM: RBMK Rust Flux/Heat & Heavy Machine Idle Guards
+# HBM: RBMK & Heavy Machine Idle Guards
 hbm_rbmk_and_machines = true
 
 [ntmspace]
-# NTM Space: Rust 3D AtmosphereBlob & 0-Alloc getAtmosphere
+# NTM Space: 0-Alloc getAtmosphere & Zero-Blob Cache
 ntmspace_atmosphere_rust = true
 # NTM Space: Breathing Corrosion & NeutronActivation Cache
 ntmspace_breathing_and_neutron = true
@@ -54,15 +62,15 @@ ntmspace_breathing_and_neutron = true
 ntmspace_orbital_and_machines = true
 
 [industrial]
-# PipesNPhysics: Rust Active-Set/CG/LU Linear Solver
+# PipesNPhysics: Rust Active-Set/LU Linear Solver
 compat_pipesnphysics_rust = true
-# NuclearRadiation: Tracked Entities, Source Filter & Rust 3D DDA
+# NuclearRadiation: Tracked Entities, Source Filter & Shielding Cache
 compat_nuclear_radiation_rust = true
-# AdPother, AdChimneys & Smog: O(1) Tick Gate & Rust 2D Stencil
+# AdPother, AdChimneys & Smog: O(1) Tick Gate & Absorption Cache
 compat_adpother_and_smog = true
 # Flowing Fluids: Persistent Rust Section Cache & Slope BFS
 compat_flowing_fluids = true
-# Create & CreateOxidized: Rust OBB-Voxel SIMD, AirCurrent & Chute
+# Create & CreateOxidized: Rust OBB-Voxel SIMD & AirCurrent
 compat_create = true
 # Sable & SablePlayerRagdoll: Fast SubLevel Guard & Physics Idle
 compat_sable = true
@@ -72,11 +80,11 @@ compat_hydrakernel = true
 compat_sarosslopes = true
 # Cable Facades: Weak SavedData & Occupied-Chunk Index
 compat_cable_facades = true
-# Mekanism: Acceptor Pool, Rust HeatNetwork & Idle Tile
+# Mekanism: Acceptor Pool, HeatNetwork & Idle Tile
 compat_mekanism = true
 # Modern Industrialization: Pipe Cache & Recipe Cache
 compat_modern_industrialization = true
-# Ad Astra: Dirty-AABB, Rust FloodFill3D & 1.0g Skip
+# Ad Astra: Dirty-AABB & Gravity Cache
 compat_ad_astra = true
 # XNet: Channel Scratch Pool & countItems Fast-Path
 compat_xnet = true
@@ -104,6 +112,8 @@ compat_zombie_awareness = true
 compat_rats = true
 # FastLeafDecay & TreeHarvester: Shared Section Leaves Fast-Skip
 compat_leaf_events = true
+# DoesPotatoTick: Safety-Entity Guard, Governor Synergy & Claim Cache
+compat_doespotatotick = true
 # Misc Idle Guards: Mowzie's Mobs, DivineRPG & Ragdoll Reactions
 compat_misc_idle_guards = true
 

@@ -19,10 +19,12 @@ import java.util.WeakHashMap;
 public final class CableFacadesCache {
     public static final Object CACHE_MISS = new Object();
 
+    private record LastEntry(WeakReference<ServerLevel> levelRef, CachedIndex index) {
+    }
+
     private static final Map<ServerLevel, CachedIndex> BY_LEVEL = new WeakHashMap<>();
     private static final Map<CableFacadeSavedData, CachedIndex> BY_DATA = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastLevelRef;
-    private static CachedIndex lastIndex;
+    private static volatile LastEntry lastEntry;
 
     static {
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_CABLE_FACADES, CableFacadesCache::clearAll);
@@ -37,8 +39,7 @@ public final class CableFacadesCache {
         synchronized (BY_LEVEL) {
             BY_LEVEL.clear();
             BY_DATA.clear();
-            lastLevelRef = null;
-            lastIndex = null;
+            lastEntry = null;
         }
     }
 
@@ -49,12 +50,14 @@ public final class CableFacadesCache {
         synchronized (BY_LEVEL) {
             CachedIndex removed = BY_LEVEL.remove(level);
             if (removed != null) {
-                BY_DATA.remove(removed.savedData);
+                CableFacadeSavedData oldData = removed.savedDataRef.get();
+                if (oldData != null) {
+                    BY_DATA.remove(oldData);
+                }
             }
-            WeakReference<ServerLevel> ref = lastLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastLevelRef = null;
-                lastIndex = null;
+            LastEntry cur = lastEntry;
+            if (cur != null && cur.levelRef().get() == level) {
+                lastEntry = null;
             }
         }
     }
@@ -64,33 +67,34 @@ public final class CableFacadesCache {
             return null;
         }
         CachedIndex idx = getIndexIfPresent(level);
-        return idx == null ? null : idx.savedData;
+        return idx == null ? null : idx.savedDataRef.get();
     }
 
     public static void registerIfAbsent(ServerLevel level, CableFacadeSavedData data) {
         if (level == null || data == null) {
             return;
         }
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            CachedIndex cur = lastIndex;
-            if (cur != null && cur.savedData == data) {
-                return;
-            }
+        LastEntry cur = lastEntry;
+        if (cur != null && cur.levelRef().get() == level && cur.index().savedDataRef.get() == data) {
+            return;
         }
         synchronized (BY_LEVEL) {
             CachedIndex existing = BY_LEVEL.get(level);
-            if (existing != null && existing.savedData == data) {
-                lastLevelRef = new WeakReference<>(level);
-                lastIndex = existing;
-                return;
+            if (existing != null) {
+                CableFacadeSavedData existingData = existing.savedDataRef.get();
+                if (existingData == data) {
+                    lastEntry = new LastEntry(new WeakReference<>(level), existing);
+                    return;
+                }
+                if (existingData != null) {
+                    BY_DATA.remove(existingData);
+                }
             }
             CachedIndex created = new CachedIndex(data);
-            created.rebuild();
+            created.rebuild(data);
             BY_LEVEL.put(level, created);
             BY_DATA.put(data, created);
-            lastLevelRef = new WeakReference<>(level);
-            lastIndex = created;
+            lastEntry = new LastEntry(new WeakReference<>(level), created);
         }
     }
 
@@ -100,8 +104,10 @@ public final class CableFacadesCache {
         }
         CachedIndex idx = findByData(data);
         if (idx != null) {
-            idx.occupiedChunks.add(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
-            idx.empty = false;
+            synchronized (idx) {
+                idx.occupiedChunks.add(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+                idx.empty = false;
+            }
         }
     }
 
@@ -123,39 +129,44 @@ public final class CableFacadesCache {
         if (idx == null) {
             return CACHE_MISS;
         }
-        if (idx.dirty) {
-            idx.rebuild();
+        CableFacadeSavedData data = idx.savedDataRef.get();
+        if (data == null) {
+            return CACHE_MISS;
         }
-        if (idx.empty) {
-            return null;
+        synchronized (idx) {
+            if (idx.dirty) {
+                idx.rebuild(data);
+            }
+            if (idx.empty) {
+                return null;
+            }
+            long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+            if (!idx.occupiedChunks.contains(ck)) {
+                return null;
+            }
         }
-        long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
-        if (!idx.occupiedChunks.contains(ck)) {
-            return null;
-        }
-        FacadeData res = idx.savedData.getFacadeData(pos);
+        FacadeData res = data.getFacadeData(pos);
         return res;
     }
 
     private static CachedIndex getIndexIfPresent(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastLevelRef;
-        if (ref != null && ref.get() == level) {
-            return lastIndex;
+        LastEntry cur = lastEntry;
+        if (cur != null && cur.levelRef().get() == level) {
+            return cur.index();
         }
         synchronized (BY_LEVEL) {
             CachedIndex idx = BY_LEVEL.get(level);
             if (idx != null) {
-                lastLevelRef = new WeakReference<>(level);
-                lastIndex = idx;
+                lastEntry = new LastEntry(new WeakReference<>(level), idx);
             }
             return idx;
         }
     }
 
     private static CachedIndex findByData(CableFacadeSavedData data) {
-        CachedIndex cur = lastIndex;
-        if (cur != null && cur.savedData == data) {
-            return cur;
+        LastEntry cur = lastEntry;
+        if (cur != null && cur.index().savedDataRef.get() == data) {
+            return cur.index();
         }
         synchronized (BY_LEVEL) {
             return BY_DATA.get(data);
@@ -163,16 +174,16 @@ public final class CableFacadesCache {
     }
 
     private static final class CachedIndex {
-        final CableFacadeSavedData savedData;
+        final WeakReference<CableFacadeSavedData> savedDataRef;
         final LongOpenHashSet occupiedChunks = new LongOpenHashSet(16);
-        boolean empty = true;
-        boolean dirty = false;
+        volatile boolean empty = true;
+        volatile boolean dirty = false;
 
         CachedIndex(CableFacadeSavedData savedData) {
-            this.savedData = savedData;
+            this.savedDataRef = new WeakReference<>(savedData);
         }
 
-        void rebuild() {
+        void rebuild(CableFacadeSavedData savedData) {
             occupiedChunks.clear();
             LevelFacadeMap lfm = savedData.getLevelFacadeMap();
             if (lfm != null) {

@@ -17,6 +17,12 @@ public abstract class BlockEntityRBMKBaseMixin {
     public double heat;
 
     @Shadow
+    public int reasimWater;
+
+    @Shadow
+    public int reasimSteam;
+
+    @Shadow
     @Final
     protected BlockEntityRBMKBase[] neighborCache;
 
@@ -28,19 +34,28 @@ public abstract class BlockEntityRBMKBaseMixin {
         if (!RuntimeFlags.isEnabled(TickRustModuleId.HBM_RBMK_AND_MACHINES)) {
             return;
         }
-        if (Math.abs(this.heat - 20.0) > 1e-6) {
+        if (Math.abs(this.heat - 20.0) > 1e-6 || this.reasimWater != 0 || this.reasimSteam != 0) {
             return;
         }
         if ((++this.tickrust$coldCheckTicker % 20) == 0) {
             return;
         }
-        if (this.neighborCache != null) {
-            for (int i = 0; i < this.neighborCache.length; i++) {
-                BlockEntityRBMKBase nb = this.neighborCache[i];
-                if (nb != null && (!nb.isRemoved()) && Math.abs(nb.heat - 20.0) > 1e-6) {
-                    return;
-                }
+        if (this.neighborCache == null || this.neighborCache.length == 0) {
+            return;
+        }
+        int validNeighbors = 0;
+        for (int i = 0; i < this.neighborCache.length; i++) {
+            BlockEntityRBMKBase nb = this.neighborCache[i];
+            if (nb == null || nb.isRemoved()) {
+                return;
             }
+            if (Math.abs(nb.heat - 20.0) > 1e-6 || nb.reasimWater != 0 || nb.reasimSteam != 0) {
+                return;
+            }
+            validNeighbors++;
+        }
+        if (validNeighbors == 0) {
+            return;
         }
         ci.cancel();
     }

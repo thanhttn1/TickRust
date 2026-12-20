@@ -1,7 +1,6 @@
 package me.thanhtnt2.tickrust.compat.mobs;
 
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import me.thanhtnt2.tickrust.TickRust;
 import me.thanhtnt2.tickrust.config.RuntimeFlags;
 import me.thanhtnt2.tickrust.config.TickRustModuleId;
@@ -10,7 +9,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
@@ -33,7 +31,13 @@ import java.util.WeakHashMap;
 import java.util.function.Predicate;
 
 public final class MobCompatCaches {
-    private static final Reference2BooleanOpenHashMap<EntityType<?>> IS_BIC_ENTITY = new Reference2BooleanOpenHashMap<>(128);
+    private static final ClassValue<Boolean> IS_BIC_CLASS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            return type.getName().startsWith("net.mcreator.borninchaosv.");
+        }
+    };
+
     private static final Map<Level, long[]> BURNT_RAIN_CACHE = new WeakHashMap<>();
 
     private static final byte STATE_UNKNOWN = 0;
@@ -44,34 +48,37 @@ public final class MobCompatCaches {
         return b == Blocks.SNOW || b == Blocks.ICE;
     };
 
+    private record LastSnowSlot(WeakReference<ServerLevel> levelRef, Long2ByteOpenHashMap map) {
+    }
+
     private static final Map<ServerLevel, Long2ByteOpenHashMap> SNOW_ICE_CHUNKS = new WeakHashMap<>();
-    private static WeakReference<ServerLevel> lastSnowLevelRef;
-    private static Long2ByteOpenHashMap lastSnowMap;
+    private static volatile LastSnowSlot lastSnowSlot;
 
     static {
-        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_BORN_IN_CHAOS, () -> {
-            synchronized (IS_BIC_ENTITY) {
-                IS_BIC_ENTITY.clear();
-            }
-        });
-        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_BURNT, () -> {
-            synchronized (BURNT_RAIN_CACHE) {
-                BURNT_RAIN_CACHE.clear();
-            }
-        });
+        RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_BURNT, MobCompatCaches::clearBurntRainCache);
         RuntimeFlags.registerDisableCallback(TickRustModuleId.COMPAT_SERENE_SEASONS, MobCompatCaches::clearSnowIceCache);
         TickRust.registerLevelUnloadHook(MobCompatCaches::onLevelUnload);
-        TickRust.registerUnloadHook(MobCompatCaches::clearSnowIceCache);
+        TickRust.registerUnloadHook(MobCompatCaches::clearAll);
     }
 
     private MobCompatCaches() {
     }
 
+    public static void clearAll() {
+        clearSnowIceCache();
+        clearBurntRainCache();
+    }
+
+    public static void clearBurntRainCache() {
+        synchronized (BURNT_RAIN_CACHE) {
+            BURNT_RAIN_CACHE.clear();
+        }
+    }
+
     public static void clearSnowIceCache() {
         synchronized (SNOW_ICE_CHUNKS) {
             SNOW_ICE_CHUNKS.clear();
-            lastSnowLevelRef = null;
-            lastSnowMap = null;
+            lastSnowSlot = null;
         }
     }
 
@@ -81,10 +88,9 @@ public final class MobCompatCaches {
         }
         synchronized (SNOW_ICE_CHUNKS) {
             SNOW_ICE_CHUNKS.remove(level);
-            WeakReference<ServerLevel> ref = lastSnowLevelRef;
-            if (ref != null && ref.get() == level) {
-                lastSnowLevelRef = null;
-                lastSnowMap = null;
+            LastSnowSlot slot = lastSnowSlot;
+            if (slot != null && slot.levelRef().get() == level) {
+                lastSnowSlot = null;
             }
         }
         synchronized (BURNT_RAIN_CACHE) {
@@ -98,7 +104,9 @@ public final class MobCompatCaches {
         }
         Long2ByteOpenHashMap map = getSnowMapIfPresent(level);
         if (map != null) {
-            map.remove(pos.toLong());
+            synchronized (map) {
+                map.remove(pos.toLong());
+            }
         }
     }
 
@@ -117,35 +125,33 @@ public final class MobCompatCaches {
             return;
         }
         long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
-        if (newIsSnowIce) {
-            map.put(ck, STATE_HAS_SNOW_ICE);
-        } else {
-            map.remove(ck);
+        synchronized (map) {
+            if (newIsSnowIce) {
+                map.put(ck, STATE_HAS_SNOW_ICE);
+            } else {
+                map.remove(ck);
+            }
         }
     }
 
     private static Long2ByteOpenHashMap getSnowMapIfPresent(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastSnowLevelRef;
-        if (ref != null && ref.get() == level) {
-            return lastSnowMap;
+        LastSnowSlot slot = lastSnowSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (SNOW_ICE_CHUNKS) {
             Long2ByteOpenHashMap map = SNOW_ICE_CHUNKS.get(level);
             if (map != null) {
-                lastSnowLevelRef = new WeakReference<>(level);
-                lastSnowMap = map;
+                lastSnowSlot = new LastSnowSlot(new WeakReference<>(level), map);
             }
             return map;
         }
     }
 
     private static Long2ByteOpenHashMap getOrCreateSnowMap(ServerLevel level) {
-        WeakReference<ServerLevel> ref = lastSnowLevelRef;
-        if (ref != null && ref.get() == level) {
-            Long2ByteOpenHashMap m = lastSnowMap;
-            if (m != null) {
-                return m;
-            }
+        LastSnowSlot slot = lastSnowSlot;
+        if (slot != null && slot.levelRef().get() == level) {
+            return slot.map();
         }
         synchronized (SNOW_ICE_CHUNKS) {
             Long2ByteOpenHashMap map = SNOW_ICE_CHUNKS.get(level);
@@ -154,8 +160,7 @@ public final class MobCompatCaches {
                 map.defaultReturnValue(STATE_UNKNOWN);
                 SNOW_ICE_CHUNKS.put(level, map);
             }
-            lastSnowLevelRef = new WeakReference<>(level);
-            lastSnowMap = map;
+            lastSnowSlot = new LastSnowSlot(new WeakReference<>(level), map);
             return map;
         }
     }
@@ -163,9 +168,11 @@ public final class MobCompatCaches {
     private static boolean chunkHasSnowOrIce(ServerLevel level, LevelChunk chunk) {
         Long2ByteOpenHashMap map = getOrCreateSnowMap(level);
         long ck = chunk.getPos().toLong();
-        byte cached = map.get(ck);
-        if (cached != STATE_UNKNOWN) {
-            return cached == STATE_HAS_SNOW_ICE;
+        synchronized (map) {
+            byte cached = map.get(ck);
+            if (cached != STATE_UNKNOWN) {
+                return cached == STATE_HAS_SNOW_ICE;
+            }
         }
         boolean found = false;
         LevelChunkSection[] sections = chunk.getSections();
@@ -176,41 +183,39 @@ public final class MobCompatCaches {
                 break;
             }
         }
-        if (map.size() < 16384) {
-            map.put(ck, found ? STATE_HAS_SNOW_ICE : STATE_NO_SNOW_ICE);
+        synchronized (map) {
+            if (map.size() < 16384) {
+                map.put(ck, found ? STATE_HAS_SNOW_ICE : STATE_NO_SNOW_ICE);
+            }
         }
         return found;
     }
 
     public static boolean isBornInChaosEntity(Entity entity) {
-        EntityType<?> type = entity.getType();
-        synchronized (IS_BIC_ENTITY) {
-            if (IS_BIC_ENTITY.containsKey(type)) {
-                return IS_BIC_ENTITY.getBoolean(type);
-            }
-            boolean isBic = entity.getClass().getName().startsWith("net.mcreator.borninchaosv.");
-            if (IS_BIC_ENTITY.size() < 4096) {
-                IS_BIC_ENTITY.put(type, isBic);
-            }
-            return isBic;
-        }
+        return entity != null && IS_BIC_CLASS.get(entity.getClass());
     }
 
-    public static boolean isGloballyRainingCached(Level level) {
+    public static Boolean getGloballyRainingCached(Level level) {
         long now = level.getGameTime();
         synchronized (BURNT_RAIN_CACHE) {
             long[] entry = BURNT_RAIN_CACHE.get(level);
             if (entry != null && entry[0] == now) {
-                return entry[1] != 0L;
+                return entry[1] != 0L ? Boolean.TRUE : Boolean.FALSE;
             }
-            boolean raining = level.isRaining();
+            return null;
+        }
+    }
+
+    public static void putGloballyRainingCached(Level level, boolean raining) {
+        long now = level.getGameTime();
+        synchronized (BURNT_RAIN_CACHE) {
+            long[] entry = BURNT_RAIN_CACHE.get(level);
             if (entry == null) {
                 entry = new long[2];
                 BURNT_RAIN_CACHE.put(level, entry);
             }
             entry[0] = now;
             entry[1] = raining ? 1L : 0L;
-            return raining;
         }
     }
 
