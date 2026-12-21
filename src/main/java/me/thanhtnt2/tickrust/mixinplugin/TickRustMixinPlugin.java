@@ -66,7 +66,8 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
     private static final String MIXIN_PREFIX = "me.thanhtnt2.tickrust.mixin.";
     private static final String[] NO_MODS = new String[0];
     private static final String[] C2ME_CHUNK_IO_MODS = new String[]{
-            "c2me", "c2me_rewrites_chunk_system", "c2me_rewrites_chunkio", "c2me_threading_chunkio"
+            "c2me", "c2me_rewrites_chunk_system", "c2me_rewrites_chunkio", "c2me_threading_chunkio",
+            "generatoraccelerator2"
     };
 
     private static final TickRustModuleId[] VOXEL_SYNC_CONSUMERS = new TickRustModuleId[]{
@@ -98,6 +99,7 @@ public final class TickRustMixinPlugin implements IMixinConfigPlugin {
             new EcosystemDef("jasione", "Jasione", "Zero Enum.values() in Mixins"),
             new EcosystemDef("lithium", "Lithium", "Default-ON vs Opt-In auto stand-down via LithiumCompatProbe"),
             new EcosystemDef("c2me", "C2ME", "Async .poi stand-down; off-thread chunk sync safe"),
+            new EcosystemDef("generatoraccelerator2", "Generator Accelerator 2", "Async .poi & loadPrep stand-down"),
             new EcosystemDef("doespotatotick", "DoesPotatoTick", "Safety-entity guard, Governor freeze synergy & claim cache"),
             new EcosystemDef("scalablelux", "ScalableLux", "Lighting engine untouched; 0 collisions"),
             new EcosystemDef("toms_storage_star_optimized", "Tom's Storage Star Optimized", "Tom's Storage untouched; 0 collisions"),

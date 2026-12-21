@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-19T19:53:08.953Z" hostname="DESKTOP-HR0UAJU" time="0.008">
-  <properties/>
-  <testcase name="ntmSpaceMixinsEnforceDefensiveCopyServerGuardAndNonNegativeTimeDelta()" classname="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" time="0.007"/>
-  <testcase name="ntmSpaceDeadFloodFillBridgeDeletedAndCachesClearOnDisable()" classname="me.thanhtnt2.tickrust.sandbox.NtmSpaceCompatParityTest" time="0.001"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

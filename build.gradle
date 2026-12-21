@@ -80,12 +80,12 @@ def optionalCompatJars = [
         'D:/Sklauncher/instances/ntm-1-21-1/mods/ntmspace-neoforge-1.0.5-1.21.1.jar',
         'D:/Sklauncher/instances/ntm-1-21-1/mods/NuclearRadiation-1.21.1-1.0.26.jar',
         'D:/Sklauncher/instances/ntm-1-21-1/mods/ForgeEndertech-1.21.1-12.1.6.1-NeoForge-build.1501.jar',
-        'D:/Sklauncher/instances/ntm-1-21-1/mods/AdPother-1.21.1-9.1.18.0-NeoForge-build.1517.jar',
+        'D:/Sklauncher/instances/ntm-1-21-1/mods/AdPother-1.21.1-9.1.18.1-NeoForge-build.1522.jar',
         'D:/Sklauncher/instances/create-only/mods/smog-0.5.0+mc1.21.1.jar',
         'D:/Sklauncher/instances/ntm-1-21-1/mods/spore_1.21.1_2.2.0j_neo.jar',
         'D:/Sklauncher/instances/create-only/mods/flowing_fluids-2.0.3-1.21-neoforge.jar',
         'D:/Sklauncher/instances/create-only/mods/create-1.21.1-6.0.10.jar',
-        'D:/Sklauncher/instances/create-only/mods/sable-neoforge-1.21.1-2.0.6.jar',
+        'D:/Sklauncher/instances/create-only/mods/sable-neoforge-1.21.1-2.0.7.jar',
         'D:/Sklauncher/instances/create-only/mods/sable_player_ragdoll-1.21.1-0.8.1.jar',
         'D:/Sklauncher/instances/create-only/mods/createoxidized-neoforge-1.21.1-1.0.0.jar',
         'D:/Sklauncher/instances/create-only/mods/fluid-2.1.7.jar',
@@ -150,7 +150,7 @@ dependencies {
         compileOnly 'dev.isxander:yet-another-config-lib:3.8.2+1.21.1-neoforge'
     }
 
-    def sableMainJar = file('D:/Sklauncher/instances/create-only/mods/sable-neoforge-1.21.1-2.0.6.jar')
+    def sableMainJar = file('D:/Sklauncher/instances/create-only/mods/sable-neoforge-1.21.1-2.0.7.jar')
     if (sableMainJar.exists()) {
         def jijOutDir = layout.buildDirectory.dir('compat-jij').get().asFile
         jijOutDir.mkdirs()

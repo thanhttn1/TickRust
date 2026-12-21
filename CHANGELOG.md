@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.1]
+
+### Mod Compatibility
+- **Generator Accelerator 2 (`generatoraccelerator2`) Coexistence:** Auto stand-down `CoreChunkMapPoiPrefetchMixin` and `CoreSectionStoragePrefetchMixin` in `TickRustMixinPlugin` when `generatoraccelerator2` is loaded so GA2 keeps `storage.loadPrepUnchanged` and `chunkLoad.poiPrefetch` active.
+- Added `Generator Accelerator 2` entry to `ECOSYSTEM_MODS` status reporting.
+
 ## [2.1.0]
 
 ### Security, FFI & Memory
