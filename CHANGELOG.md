@@ -1,5 +1,8 @@
 # Changelog
 
+## [2.1.2]
+- Fixed version mismatch issue.
+
 ## [2.1.1]
 
 ### Mod Compatibility

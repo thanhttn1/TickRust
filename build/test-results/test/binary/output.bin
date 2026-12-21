@@ -1,9 +1,0 @@
-J[TickRust Jasione 6/6 Audit] Scanned 232 compiled classes: 0 violations.
-]WARN StatusConsoleListener Advanced terminal features are not available in this environment
-­[TickRust Strict ASM :: ntm-1-21-1] 60/98 mixins applied across 248 mod JARs (271 modIds): 86 @Inject, 1 @Wrap*, 70 @Shadow/@Accessor, 4 @At(INVOKE/FIELD/NEW), 0 failures.
-¯[TickRust Strict ASM :: create-only] 64/98 mixins applied across 265 mod JARs (338 modIds): 105 @Inject, 1 @Wrap*, 77 @Shadow/@Accessor, 2 @At(INVOKE/FIELD/NEW), 0 failures.
-À[TickRust Strict ASM :: industrialization-hard-part-3] 54/98 mixins applied across 328 mod JARs (353 modIds): 86 @Inject, 0 @Wrap*, 61 @Shadow/@Accessor, 3 @At(INVOKE/FIELD/NEW), 0 failures.
-Q[TickRust Boundary & Server Isolation Audit] Scanned 232 classes: 0 violations.
-‘[08:34:53] [Test worker/INFO] [TickRust/MixinPlugin/]: [TickRust] MixinPlugin loaded (master=true, rules=98, ecosystemMods=0, logLevel=NORMAL).
-‚[TickRust Deep Ecosystem Audit] Scanned 63 optimization/compat JARs (5128 mixin nodes incl. JiJ), 24/24 CAO clean, 0 collisions.
-?[TickRust Bytecode Audit] Verified 1-to-1 sync for 98 mixins.
